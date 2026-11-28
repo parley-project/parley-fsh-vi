@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-11-28: startup file
+
+- vi does `$VIRC` or `~/.virc` when it starts, and `:source file` does any file: ex commands one per line, `"` for comments. A line that fails is reported with its number and the rest still run. A file that sources itself stops at 10 deep.
+
 ## 2026-11-28: mappings, abbreviations, more ex
 
 - `:map :nmap :vmap :imap`, the `noremap` forms, `:unmap` and `:mapclear`; recursive mappings are looked through to 20 deep. The code is in `KeyMaps`.

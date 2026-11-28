@@ -48,7 +48,7 @@ class Ex {
 		{"map", "3"}, {"nmap", "2"}, {"vmap", "2"}, {"imap", "2"}, {"noremap", "2"}, {"nnoremap", "2"}, {"vnoremap", "2"}, {"inoremap", "3"},
 		{"unmap", "3"}, {"nunmap", "3"}, {"vunmap", "2"}, {"iunmap", "2"}, {"mapclear", "4"}, {"nmapclear", "5"}, {"vmapclear", "5"}, {"imapclear", "5"},
 		{"abbreviate", "2"}, {"iabbrev", "2"}, {"noreabbrev", "5"}, {"inoreabbrev", "6"}, {"unabbreviate", "3"}, {"iunabbrev", "3"}, {"abclear", "3"}, {"iabclear", "4"},
-		{"retab", "3"}, {"center", "2"}, {"left", "2"}, {"right", "2"},
+		{"source", "2"}, {"retab", "3"}, {"center", "2"}, {"left", "2"}, {"right", "2"},
 	};
 
 	private final Vi vi;
@@ -660,6 +660,9 @@ class Ex {
 		case "iabclear":
 			abbreviation(c, arg);
 			return;
+		case "source":
+			source(arg);
+			return;
 		case "retab":
 			retab(bang, arg, given == 0 ? 1 : r1, given == 0 ? vi.lines() : r2);
 			return;
@@ -691,6 +694,83 @@ class Ex {
 			}
 		}
 		return new int[] {reg, count};
+	}
+
+	// ------------------------------------------------------------------ script files
+
+	private int sourceDepth;
+
+	/**
+	 * Do the lines of a script as ex commands: a blank line and a line that starts with " do nothing, and a
+	 * colon before a command is allowed. A line that fails does not stop the rest.
+	 *
+	 * @return the first error as "line N: message", or null if there was none
+	 */
+	String script(String text) throws IOException {
+		String first = null;
+		String keepLast = lastCommand;
+		String keepS = s;
+		int keepPos = pos;
+		int n = 0;
+		try {
+			for(String line : text.split("\\r?\\n", -1)) {
+				n++;
+				String t = line.trim();
+				if( t.isEmpty() || t.startsWith("\"") || vi.quit ) {
+					continue;
+				}
+				failed = false;
+				vi.msg = "";
+				exec(t);
+				if( failed && first == null ) {
+					first = "line "+n+": "+vi.msg;
+				}
+			}
+		} finally {
+			lastCommand = keepLast;
+			s = keepS;
+			pos = keepPos;
+		}
+		return first;
+	}
+
+	/** :source file */
+	private void source(String arg) throws IOException {
+		if( arg.isEmpty() ) {
+			fail("E471: Argument required");
+			return;
+		}
+		if( sourceDepth >= 10 ) {
+			fail("E169: Command too recursive");
+			return;
+		}
+		String name = arg;
+		FileSource f;
+		try {
+			if( name.equals("~") || name.startsWith("~/") ) {
+				f = vi.stored.file().getFileSourceFactory().createFileSource(System.getProperty("user.home")+name.substring(1));
+			} else {
+				f = resolveFile(name);
+			}
+			if( !f.exists() ) {
+				fail("E484: Can't open file "+arg);
+				return;
+			}
+		} catch( IOException e ) {
+			fail("E484: Can't open file "+arg);
+			return;
+		}
+		String text = Stored.read(f).text();
+		sourceDepth++;
+		String err;
+		try {
+			err = script(text);
+		} finally {
+			sourceDepth--;
+		}
+		if( err != null ) {
+			fail(arg+" "+err);
+		}
 	}
 
 	// ------------------------------------------------------------------ mappings, abbreviations, retab, center

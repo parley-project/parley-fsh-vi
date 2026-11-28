@@ -271,6 +271,28 @@ public class Vi {
 		this.doc = new Document(stored.text());
 	}
 
+	/** Do the lines of a script file as ex commands (a startup file); the first error, with its line, is left as the message. */
+	public String source(String text) throws IOException {
+		String err = ex.script(text);
+		msg = err == null ? "" : err;
+		return err;
+	}
+
+	/** Do the startup file: the file the environment variable VIRC names, or .virc in the home directory; nothing if there is none. */
+	public String startup() throws IOException {
+		String name = System.getenv("VIRC");
+		java.io.File f = name != null && !name.isEmpty() ? new java.io.File(name) : new java.io.File(System.getProperty("user.home"), ".virc");
+		return startup(f);
+	}
+
+	/** Do a startup file; nothing if there is no such file. */
+	public String startup(java.io.File f) throws IOException {
+		if( !f.isFile() ) {
+			return null;
+		}
+		return source(new String(java.nio.file.Files.readAllBytes(f.toPath()), java.nio.charset.StandardCharsets.UTF_8));
+	}
+
 	// ------------------------------------------------------------------ running
 
 	/** Read keys and do what they say until the session is over or the keys end. */

@@ -867,4 +867,39 @@ public class ViTest {
 		}
 	}
 
+
+	@Test
+	public void aStartupFileIsDone() throws IOException {
+		File rc = new File(dir, "rc");
+		Files.write(rc.toPath(), "\" a comment\n\n:set et sw=2\nnmap Q dw\nab teh the\n".getBytes(StandardCharsets.UTF_8));
+		Vi vi = open("one two\n");
+		assertEquals(null, vi.startup(rc));
+		vi.feed("Qiteh <Esc>>>");
+		assertEquals("  the two", vi.text());
+		assertEquals(null, vi.startup(new File(dir, "none")));
+	}
+
+	@Test
+	public void aStartupErrorDoesNotStopTheRest() throws IOException {
+		File rc = new File(dir, "rc");
+		Files.write(rc.toPath(), "set nosuch\nbogus\nnmap Q x\n".getBytes(StandardCharsets.UTF_8));
+		Vi vi = open("abc\n");
+		String err = vi.startup(rc);
+		assertTrue(err.startsWith("line 1: E518"), err);
+		vi.feed("Q");
+		assertEquals("bc", vi.text());
+	}
+
+	@Test
+	public void sourceReadsAFileNextToTheText() throws IOException {
+		Files.write(new File(dir, "s.vi").toPath(), "nmap Q x\n".getBytes(StandardCharsets.UTF_8));
+		Vi vi = open("abc\n");
+		vi.feed(":source s.vi<CR>Q");
+		assertEquals("bc", vi.text());
+		vi.feed(":so nosuch.vi<CR>");
+		assertTrue(vi.message().startsWith("E484"), vi.message());
+		Files.write(new File(dir, "loop.vi").toPath(), "source loop.vi\n".getBytes(StandardCharsets.UTF_8));
+		vi.feed(":source loop.vi<CR>");
+		assertTrue(vi.message().contains("E169"), vi.message());
+	}
 }

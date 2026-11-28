@@ -33,11 +33,12 @@ Install `parley-fsh-scribe` first (`mvn install` there), then `mvn package` here
 11. Visual block (`Ctrl-V`): `d x D y p P c C I A r u U ~ o O $`, put back as a rectangle with short lines padded; columns are screen columns, so tabs line up. `>` `<` `J` work on the whole lines of the block.
 12. Mappings: `:map :nmap :vmap :imap` and the `noremap` forms, `:unmap`, `:mapclear` (`<Esc> <CR> <C-x> <Space> <lt>` are written as in `:normal`). A key that starts a longer mapping waits for the next key; there is no timeout. Abbreviations in insert mode: `:ab lhs rhs`, `:unab`, `:abclear` (the word before the cursor is replaced when you type a non-word character, `<CR>`, `<Tab>` or `<Esc>`).
 13. More ex: `:@x` (run a register as ex commands), `:@:`, `:retab[!] [N]`, `:center :left :right`, `|` between commands, `:s` with `~` (the last replacement) and `\=expr` (numbers, strings, `. + - * / %`, comparisons, `?:`, `submatch() line() toupper() tolower() len() strpart() repeat() trim() str2nr() abs()`).
-14. `ZZ` and `ZQ`. A failed save keeps a copy of the text, and says where.
+14. Startup file: when vi starts it does the lines of the file named by the environment variable `VIRC`, or else `~/.virc`, as ex commands (`set`, `map`, `ab` ...; a blank line or a line starting with `"` does nothing). A bad line is shown as `line N: message` and the rest still run. `:source file` does the same for any file (relative to the edited file's folder, or `~/`).
+15. `ZZ` and `ZQ`. A failed save keeps a copy of the text, and says where.
 
 ## Not yet
 
-1. Folds (`zf zo zc ...`), more than one file or window (`:split`, `:next`, `:wn`, buffers), a startup file.
+1. Folds (`zf zo zc ...`), more than one file or window (`:split`, `:next`, `:wn`, buffers).
 2. `Ctrl-E` and `Ctrl-Y` only scroll the view; searches and patterns work on one line.
 
 ## Building

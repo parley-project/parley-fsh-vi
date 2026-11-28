@@ -56,6 +56,11 @@ public class ViProvider implements EditorProvider {
 	public int edit(ShellContext ctx, EditRequest request) throws IOException {
 		Stored stored = Stored.read(request.file);
 		Vi vi = new Vi(stored);
+		try {
+			vi.startup();
+		} catch( IOException | RuntimeException e ) {
+			vi.msg = "startup file: "+e.getMessage();
+		}
 		Object user = new Object();
 		NativeKeyboard.lendTerminal(user);
 		Runnable restoreSignals = SuspendGuard.install(()->{});
