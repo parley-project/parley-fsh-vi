@@ -36,7 +36,7 @@ import us.bringardner.parley.fsh.scribe.Stored;
  * :k :u :red :noh :f :nu :p :&amp; and a line number or range with nothing after it. A range is lines
  * separated by , or ; : a number, . $ % 'x /pat/ ?pat? and + or - an amount.
  */
-final class Ex {
+class Ex {
 
 	/** the commands, the shortest a name can be and the full name */
 	private static final String[][] COMMANDS = {

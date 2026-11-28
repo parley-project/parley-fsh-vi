@@ -29,11 +29,12 @@ Install `parley-fsh-scribe` first (`mvn install` there), then `mvn package` here
 7. `:s` flags `g c i I e &`, with `& \1`-`\9 \n \r \t \u \U \l \L \e \E` in the replacement. `:g` is one undo.
 8. Options (`:set`): `ai et ic scs ws nu sw ts`.
 9. `.` repeats a change made on a selection, on the same amount of text from the cursor.
-10. `ZZ` and `ZQ`. A failed save keeps a copy of the text, and says where.
+10. Visual block (`Ctrl-V`): `d x D y p P c C I A r u U ~ o O $`, put back as a rectangle with short lines padded; columns are screen columns, so tabs line up. `>` `<` `J` work on the whole lines of the block.
+11. `ZZ` and `ZQ`. A failed save keeps a copy of the text, and says where.
 
 ## Not yet
 
-1. Visual block, sentence motions `( )`, `:!` and a shell, a startup file.
+1. Sentence motions `( )`, `:!` and a shell, a startup file.
 2. `Ctrl-E` and `Ctrl-Y` only scroll the view; searches and patterns work on one line.
 
 ## Building

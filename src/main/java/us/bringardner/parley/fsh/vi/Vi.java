@@ -56,7 +56,7 @@ public class Vi {
 	}
 
 	public enum Mode {
-		NORMAL("") , INSERT("-- INSERT --"), REPLACE("-- REPLACE --"), VISUAL("-- VISUAL --"), VISUAL_LINE("-- VISUAL LINE --");
+		NORMAL("") , INSERT("-- INSERT --"), REPLACE("-- REPLACE --"), VISUAL("-- VISUAL --"), VISUAL_LINE("-- VISUAL LINE --"), VISUAL_BLOCK("-- VISUAL BLOCK --");
 
 		final String label;
 
@@ -66,7 +66,7 @@ public class Vi {
 	}
 
 	/** the keys ran out in the middle of a command */
-	static final class EndOfKeys extends RuntimeException {
+	static class EndOfKeys extends RuntimeException {
 		private static final long serialVersionUID = 1L;
 
 		EndOfKeys() {
@@ -75,7 +75,7 @@ public class Vi {
 	}
 
 	/** the keys of a :normal command ran out in the middle of a command */
-	static final class Abort extends RuntimeException {
+	static class Abort extends RuntimeException {
 		private static final long serialVersionUID = 1L;
 
 		Abort() {
@@ -84,7 +84,7 @@ public class Vi {
 	}
 
 	/** a place in the text that goes where its line goes when lines are made or removed */
-	static final class Mark {
+	static class Mark {
 		int row;
 		int col;
 		boolean gone;
@@ -96,18 +96,27 @@ public class Vi {
 	}
 
 	/** what a register holds: text with \n between lines, and whether it is whole lines */
-	static final class Reg {
+	static class Reg {
 		final String text;
 		final boolean line;
+		/** a rectangle of text: one piece to a line of text, each as wide as width when put */
+		final boolean block;
+		final int width;
 
 		Reg(String text, boolean line) {
+			this(text, line, false, 0);
+		}
+
+		Reg(String text, boolean line, boolean block, int width) {
 			this.text = text;
 			this.line = line;
+			this.block = block;
+			this.width = width;
 		}
 	}
 
 	/** the settings :set changes */
-	public static final class Options {
+	public static class Options {
 		public boolean ignoreCase;
 		public boolean smartCase;
 		public boolean wrapScan = true;
@@ -120,7 +129,7 @@ public class Vi {
 	}
 
 	/** a motion's end: where, and whether it takes whole lines or the character it lands on too */
-	static final class Mv {
+	static class Mv {
 		final int r;
 		final int c;
 		boolean line;
@@ -143,7 +152,7 @@ public class Vi {
 	}
 
 	/** what an operator works on: from (r1,c1) up to but not into (r2,c2), or the whole lines r1 to r2 */
-	static final class Span {
+	static class Span {
 		int r1;
 		int c1;
 		int r2;
@@ -152,7 +161,7 @@ public class Vi {
 	}
 
 	/** the last change, to do again with . */
-	private static final class Last {
+	private static class Last {
 		final int reg;
 		final int count;
 		final boolean hasCount;
@@ -182,6 +191,7 @@ public class Vi {
 	private static final Mv DOUBLED = new Mv(-1, -1);
 
 	final Options opt = new Options();
+	final Block block = new Block(this);
 	Stored stored;
 	Document doc;
 	int row;
@@ -212,13 +222,13 @@ public class Vi {
 	private int lastMacro;
 	private int modCount;
 	private final Map<Character, Reg> regs = new HashMap<>();
-	private Reg unnamed = new Reg("", false);
-	private String lastInserted = "";
+	Reg unnamed = new Reg("", false);
+	String lastInserted = "";
 	final List<Mark> marks = new ArrayList<>();
 	private final Map<Character, Mark> named = new HashMap<>();
 	private Mark previous = new Mark(0, 0);
-	private int anchorR;
-	private int anchorC;
+	int anchorR;
+	int anchorC;
 	Pattern lastPattern;
 	String lastPatternText = "";
 	boolean lastForward = true;
@@ -326,10 +336,26 @@ public class Vi {
 		return recovery;
 	}
 
+	boolean visual() {
+		return mode == Mode.VISUAL || mode == Mode.VISUAL_LINE || mode == Mode.VISUAL_BLOCK;
+	}
+
+	/** the selected rectangle in block mode, for drawing: {row1, row2, left, right} in screen columns, right is MAX_VALUE after $; or null */
+	int[] blockRect() {
+		if( mode != Mode.VISUAL_BLOCK ) {
+			return null;
+		}
+		Block.Rect r = block.rect();
+		return new int[] {r.r1, r.r2, r.left, r.right};
+	}
+
 	/** the selected part of the screen, for drawing: {row1, col1, row2, col2} with the end inside, or null */
 	int[] selection() {
-		if( mode != Mode.VISUAL && mode != Mode.VISUAL_LINE ) {
+		if( !visual() ) {
 			return null;
+		}
+		if( mode == Mode.VISUAL_BLOCK ) {
+			return new int[] {Math.min(row, anchorR), Math.min(col, anchorC), Math.max(row, anchorR), Math.max(col, anchorC)};
 		}
 		boolean back = row < anchorR || row == anchorR && col < anchorC;
 		int r1 = back ? row : anchorR;
@@ -514,14 +540,19 @@ public class Vi {
 
 	/** Keep text in a register: a yank goes to "0, a delete shifts "1-"9 (or goes to "-), a named one to its own. */
 	void store(int name, String text, boolean line, boolean delete) {
+		store(name, new Reg(text, line), delete);
+	}
+
+	void store(int name, Reg r, boolean delete) {
 		if( name == '_' ) {
 			return;
 		}
-		Reg r = new Reg(text, line);
+		String text = r.text;
+		boolean line = r.line;
 		if( name >= 'A' && name <= 'Z' ) {
 			Reg old = regs.get(Character.toLowerCase((char)name));
 			if( old != null ) {
-				boolean both = old.line || line;
+				boolean both = old.line || line || old.block || r.block;
 				r = new Reg(old.text+(both ? "\n" : "")+text, both);
 			}
 			regs.put(Character.toLowerCase((char)name), r);
@@ -1607,7 +1638,7 @@ public class Vi {
 		}
 	}
 
-	private Span charSpan(int r, int c1, int c2) {
+	Span charSpan(int r, int c1, int c2) {
 		Span s = new Span();
 		s.r1 = r;
 		s.c1 = c1;
@@ -1785,24 +1816,28 @@ public class Vi {
 			return;
 		}
 		int n = Math.max(1, count);
+		if( r.block ) {
+			block.put(r, n, after);
+			return;
+		}
 		if( r.line ) {
-			StringBuilder block = new StringBuilder();
+			StringBuilder rows = new StringBuilder();
 			for(int i = 0; i < n; i++) {
 				if( i > 0 ) {
-					block.append('\n');
+					rows.append('\n');
 				}
-				block.append(r.text);
+				rows.append(r.text);
 			}
 			int lines = 1;
-			for(int i = block.indexOf("\n"); i >= 0; i = block.indexOf("\n", i+1)) {
+			for(int i = rows.indexOf("\n"); i >= 0; i = rows.indexOf("\n", i+1)) {
 				lines++;
 			}
 			int at;
 			if( after ) {
-				insertText(row, len(row), "\n"+block);
+				insertText(row, len(row), "\n"+rows);
 				at = row+1;
 			} else {
-				insertText(row, 0, block+"\n");
+				insertText(row, 0, rows+"\n");
 				at = row;
 			}
 			if( cursorAfter ) {
@@ -2394,7 +2429,9 @@ public class Vi {
 			anchorC = col;
 			return;
 		case 22:
-			error("Visual block mode is not supported");
+			mode = Mode.VISUAL_BLOCK;
+			anchorR = row;
+			anchorC = col;
 			return;
 		case ':': {
 			noDot = true;
@@ -2538,6 +2575,17 @@ public class Vi {
 		anchorR = row;
 		anchorC = col;
 		int r = Math.min(row+l.lines, lastLine());
+		if( l.visual == Mode.VISUAL_BLOCK ) {
+			int from = displayCol(line(row), col);
+			row = r;
+			if( l.cols == Integer.MAX_VALUE ) {
+				want = l.cols;
+				col = Math.max(0, len(r)-1);
+			} else {
+				col = Math.min(block.indexAt(line(r), from+l.cols), Math.max(0, len(r)-1));
+			}
+			return;
+		}
 		int c;
 		if( l.visual == Mode.VISUAL_LINE ) {
 			c = col;
@@ -2559,7 +2607,7 @@ public class Vi {
 		Span sp = new Span();
 		sp.r1 = s[0];
 		sp.r2 = s[2];
-		if( mode == Mode.VISUAL_LINE ) {
+		if( mode == Mode.VISUAL_LINE || mode == Mode.VISUAL_BLOCK ) {
 			sp.line = true;
 			return sp;
 		}
@@ -2577,7 +2625,7 @@ public class Vi {
 		return sp;
 	}
 
-	private void leaveVisual() {
+	void leaveVisual() {
 		int[] s = selection();
 		if( s != null ) {
 			for(char c : new char[] {'<', '>'}) {
@@ -2613,6 +2661,7 @@ public class Vi {
 		int n = has ? Math.max(1, count) : 1;
 		int[] sel = selection();
 		Mode was = mode;
+		Block.Rect rect = was == Mode.VISUAL_BLOCK ? block.rect() : null;
 		if( !replaying ) {
 			rec = new ArrayList<>();
 			rec.add(k);
@@ -2626,7 +2675,8 @@ public class Vi {
 			// what a change on a selection did is done again by . on the same amount of text from the cursor
 			if( !replaying && k != ':' && modCount != before && rec != null && mode == Mode.NORMAL && sel != null ) {
 				int lines = sel[2]-sel[0];
-				last = new Last(reg, count, has, new ArrayList<>(rec), was, lines, lines == 0 ? sel[3]-sel[1] : sel[3]);
+				int cols = rect != null ? (rect.dollar ? Integer.MAX_VALUE : rect.right-rect.left) : lines == 0 ? sel[3]-sel[1] : sel[3];
+				last = new Last(reg, count, has, new ArrayList<>(rec), was, lines, cols);
 			}
 			rec = null;
 			if( mode == Mode.NORMAL ) {
@@ -2636,6 +2686,9 @@ public class Vi {
 	}
 
 	private void doVisual(int k, int reg, int count, boolean has, int n) throws IOException {
+		if( mode == Mode.VISUAL_BLOCK && block.handle(k, reg) ) {
+			return;
+		}
 		switch( k ) {
 		case Keys.ESC:
 		case 3:
@@ -2821,7 +2874,11 @@ public class Vi {
 			return;
 		}
 		case 22:
-			error("Visual block mode is not supported");
+			if( mode == Mode.VISUAL_BLOCK ) {
+				leaveVisual();
+			} else {
+				mode = Mode.VISUAL_BLOCK;
+			}
 			return;
 		default: {
 			Mv m = readMotion(k, count, has, false, (char)0, false);
@@ -2891,7 +2948,7 @@ public class Vi {
 
 	/** one command, in the mode there is */
 	private void step() throws IOException {
-		if( mode == Mode.VISUAL || mode == Mode.VISUAL_LINE ) {
+		if( visual() ) {
 			visualCommand();
 		} else {
 			normalCommand();

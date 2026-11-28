@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-11-28: visual block
+
+- `Ctrl-V` starts visual block mode: `d x D y Y p P c C I A r u U ~ o O $` on a rectangle of screen columns (a tab is as wide as it is drawn). `I`, `A` and `c` type once and the text goes in every line of the block (`I` and `c` skip lines too short to reach it, `A` pads them, `$A` appends at each line's end). A yanked block is put back as a rectangle. `.` repeats a block change on the same shape. The code is in `Block`.
+- Classes are no longer `final`.
+
 ## 2026-11-28: dot repeats a visual change
 
 - `.` repeats a change made on a visual selection (`d`, `c`, `>`, `U`, `r`, `J`, `p` ...) on the same amount of text from the cursor: the same number of characters on one line, the same number of lines otherwise. `y` and `:` are not repeated.

@@ -28,7 +28,7 @@ import java.util.List;
  * are not characters are above the basic plane. {@link #parse} turns the notation the tests and the
  * documentation use ({@code <Esc>}, {@code <C-r>}, {@code <CR>}) into keys.
  */
-public final class Keys {
+public class Keys {
 
 	public static final int ESC = 27;
 	public static final int CR = 13;

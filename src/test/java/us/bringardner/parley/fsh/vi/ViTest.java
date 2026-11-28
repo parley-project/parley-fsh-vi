@@ -294,6 +294,34 @@ public class ViTest {
 	}
 
 	@Test
+	public void visualBlock() throws IOException {
+		String t = "abcd\nefgh\nijkl";
+		check(new String[][] {
+			{t, "l<C-v>jld", "ad\neh\nijkl"},
+			{t, "l<C-v>jlx", "ad\neh\nijkl"},
+			{t, "<C-v>jj$d", "\n\n"},
+			{t, "l<C-v>jjlD", "a\ne\ni"},
+			{t, "l<C-v>jlyP", "abcbcd\nefgfgh\nijkl"},
+			{t, "l<C-v>jly$p", "abcdbc\nefghfg\nijkl"},
+			{t, "l<C-v>jjI-<Esc>", "a-bcd\ne-fgh\ni-jkl"},
+			{t, "l<C-v>jjA-<Esc>", "ab-cd\nef-gh\nij-kl"},
+			{t, "<C-v>jj$A;<Esc>", "abcd;\nefgh;\nijkl;"},
+			{t, "l<C-v>jlcX<Esc>", "aXd\neXh\nijkl"},
+			{t, "l<C-v>jlrx", "axxd\nexxh\nijkl"},
+			{t, "l<C-v>jlU", "aBCd\neFGh\nijkl"},
+			{t, "l<C-v>jlOd", "ad\neh\nijkl"},
+			{"abc\nx\nabc", "l<C-v>jjA!<Esc>", "ab!c\nx !\nab!c"},
+			{"abc\nx\nabc", "l<C-v>jjI!<Esc>", "a!bc\nx\na!bc"},
+			{"abcd\nxy\nabcd", "l<C-v>jjlx", "ad\nx\nad"},
+			{"a\nb\nc", "<C-v>jj>", "\ta\n\tb\n\tc"},
+			{t, "l<C-v>jlyGo<Esc>p", "abcd\nefgh\nijkl\nbc\nfg"},
+			{t, "l<C-v>jld.", "a\ne\nijkl"},
+			{"abcdef\nghijkl\nmnopqr\nstuvwx", "<C-v>jlx.", "ef\nkl\nmnopqr\nstuvwx"},
+			{"\tab\n\tcd", "<C-v>jlx", "b\nd"},
+		});
+	}
+
+	@Test
 	public void joiningAndCase() throws IOException {
 		check(new String[][] {
 			{"a\nb", "J", "a b"},

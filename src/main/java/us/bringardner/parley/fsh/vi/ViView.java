@@ -196,6 +196,22 @@ public class ViView implements Vi.Source {
 
 	/** the selected text is drawn in reverse */
 	private void highlight(int gutter, int text, int height) {
+		int[] rect = vi.blockRect();
+		if( rect != null ) {
+			for(int y = 0; y < height; y++) {
+				int r = vi.top+y;
+				if( r >= vi.lines() || r < rect[0] || r > rect[1] ) {
+					continue;
+				}
+				String line = vi.line(r);
+				int to = rect[3] == Integer.MAX_VALUE ? vi.displayCol(line, line.length())+1 : rect[3]+1;
+				for(int x = Math.max(rect[2], left); x < Math.min(to, left+text); x++) {
+					TextCharacter c = screen.getBackCharacter(gutter+x-left, y);
+					screen.setCharacter(gutter+x-left, y, c.withModifier(SGR.REVERSE));
+				}
+			}
+			return;
+		}
 		int[] sel = vi.selection();
 		if( sel == null ) {
 			return;
