@@ -227,6 +227,14 @@ public class Vi {
 	final List<Mark> marks = new ArrayList<>();
 	private final Map<Character, Mark> named = new HashMap<>();
 	private Mark previous = new Mark(0, 0);
+	/** where jumps came from, oldest first, and where Ctrl-O and Ctrl-I are in the list */
+	private final List<Mark> jumps = new ArrayList<>();
+	private int jumpIdx;
+	/** where the text was changed, oldest first, and where g; and g, are in the list */
+	private final List<Mark> changes = new ArrayList<>();
+	private int changeIdx;
+	/** the kind of the last visual selection, for gv */
+	private Mode lastVisual;
 	int anchorR;
 	int anchorC;
 	Pattern lastPattern;
@@ -458,6 +466,19 @@ public class Vi {
 		}
 		doc.change(r1, c1, r2, c2, text);
 		modCount++;
+		touch('.', r1, c1);
+		touch('[', r1, c1);
+		touch(']', r1+added, added == 0 ? c1+text.length() : text.length()-text.lastIndexOf('\n')-1);
+		Mark lastChange = changes.isEmpty() ? null : changes.get(changes.size()-1);
+		if( lastChange != null && !lastChange.gone && lastChange.row == r1 ) {
+			lastChange.col = c1;
+		} else {
+			changes.add(mark(r1, c1));
+			if( changes.size() > 100 ) {
+				forget(changes.remove(0));
+			}
+		}
+		changeIdx = changes.size();
 	}
 
 	void insertText(int r, int c, String text) {
@@ -507,6 +528,74 @@ public class Vi {
 	/** remember where the cursor was before a jump */
 	void jumped() {
 		previous = new Mark(row, col);
+		pushJump();
+		jumpIdx = jumps.size();
+	}
+
+	/** put the cursor's place at the end of the jump list, once (an older entry on the same line goes) */
+	private void pushJump() {
+		for(java.util.Iterator<Mark> it = jumps.iterator(); it.hasNext(); ) {
+			Mark m = it.next();
+			if( m.gone || m.row == row ) {
+				forget(m);
+				it.remove();
+			}
+		}
+		jumps.add(mark(row, col));
+		if( jumps.size() > 100 ) {
+			forget(jumps.remove(0));
+		}
+	}
+
+	/** Ctrl-O (n < 0) and Ctrl-I (n > 0): go back or forward in the jump list */
+	void jumpBy(int n) {
+		if( jumpIdx >= jumps.size() && n < 0 ) {
+			pushJump();
+			jumpIdx = jumps.size()-1;
+		}
+		int t = jumpIdx+n;
+		if( t < 0 || t >= jumps.size() ) {
+			return;
+		}
+		Mark m = jumps.get(t);
+		if( m.gone ) {
+			error("E20: Mark not set");
+			return;
+		}
+		jumpIdx = t;
+		setCursor(Math.min(m.row, lastLine()), m.col);
+	}
+
+	/** g; (n < 0) and g, (n > 0): go back or forward in the places the text was changed */
+	void changeBy(int n) {
+		if( changes.isEmpty() ) {
+			error("E664: changelist is empty");
+			return;
+		}
+		int t = Math.min(changeIdx, changes.size())+n;
+		if( t < 0 ) {
+			error("E662: At start of changelist");
+			return;
+		}
+		if( t >= changes.size() ) {
+			error("E663: At end of changelist");
+			return;
+		}
+		changeIdx = t;
+		Mark m = changes.get(t);
+		setCursor(Math.min(m.row, lastLine()), m.col);
+	}
+
+	/** set a mark vi keeps itself (. ^ [ ]) */
+	private void touch(char name, int r, int c) {
+		Mark m = named.get(name);
+		if( m == null ) {
+			named.put(name, mark(r, c));
+		} else {
+			m.row = r;
+			m.col = c;
+			m.gone = false;
+		}
 	}
 
 	void error(String s) {
@@ -2071,6 +2160,7 @@ public class Vi {
 			col = 0;
 		}
 		lastInserted = typed.toString();
+		touch('^', row, col);
 		mode = Mode.NORMAL;
 		if( col > 0 ) {
 			col--;
@@ -2194,6 +2284,35 @@ public class Vi {
 		} else if( !vertical ) {
 			want = col;
 		}
+	}
+
+	/** z commands that move the view: the cursor's line to the middle, top or bottom of the screen */
+	private void zCommand(int sub, boolean has, int n) {
+		if( has && (sub == Keys.CR || sub == '.' || sub == '-') ) {
+			row = Math.min(lastLine(), n-1);
+		}
+		switch( sub ) {
+		case 't':
+		case Keys.CR:
+			top = row;
+			break;
+		case 'z':
+		case '.':
+			top = Math.max(0, row-(height-1)/2);
+			break;
+		case 'b':
+		case '-':
+			top = Math.max(0, row-height+1);
+			break;
+		default:
+			error("z"+(sub < ' ' || sub >= 0x10000 ? "" : String.valueOf((char)sub))+" is not supported");
+			return;
+		}
+		if( sub == Keys.CR || sub == '.' || sub == '-' ) {
+			col = firstNonBlank(row);
+		}
+		clamp();
+		want = col;
 	}
 
 	private void scroll(int k, int n) {
@@ -2447,7 +2566,7 @@ public class Vi {
 			return;
 		case 'm': {
 			int name = key();
-			if( name >= 'a' && name <= 'z' ) {
+			if( name >= 'a' && name <= 'z' || name >= 'A' && name <= 'Z' ) {
 				setMark((char)name);
 			} else if( name == '\'' || name == '`' ) {
 				jumped();
@@ -2529,9 +2648,62 @@ public class Vi {
 			msg = "\""+stored.file().getName()+"\""+(doc.isClean() ? "" : " [Modified]")+" "+lines()+" line"+(lines() == 1 ? "" : "s")
 				+" --"+(100*(row+1)/lines())+"%--";
 			return;
+		case 15:
+			noDot = true;
+			jumpBy(-n);
+			return;
+		case Keys.TAB:
+			noDot = true;
+			jumpBy(n);
+			return;
+		case 'z': {
+			noDot = true;
+			zCommand(key(), has, n);
+			return;
+		}
 		case 'g': {
 			int sub = key();
 			switch( sub ) {
+			case 'v': {
+				noDot = true;
+				Mark a = named.get('<');
+				Mark b = named.get('>');
+				if( a == null || b == null || a.gone || b.gone || lastVisual == null ) {
+					error("E20: Mark not set");
+					return;
+				}
+				mode = lastVisual;
+				anchorR = Math.min(a.row, lastLine());
+				anchorC = a.col;
+				row = Math.min(b.row, lastLine());
+				col = b.col;
+				clamp();
+				return;
+			}
+			case 'i': {
+				Mark m = named.get('^');
+				if( m != null && !m.gone ) {
+					row = Math.min(m.row, lastLine());
+					col = Math.min(m.col, len(row));
+				}
+				startInsert('i', n);
+				return;
+			}
+			case ';':
+			case ',':
+				noDot = true;
+				changeBy(sub == ';' ? -n : n);
+				return;
+			case 'a': {
+				noDot = true;
+				if( len(row) == 0 ) {
+					msg = "NUL";
+				} else {
+					char c = line(row).charAt(col);
+					msg = "<"+(c < ' ' ? "^"+(char)(c+64) : String.valueOf(c))+">  "+(int)c+",  Hex "+String.format("%02x", (int)c)+",  Oct "+String.format("%03o", (int)c);
+				}
+				return;
+			}
 			case '~':
 			case 'u':
 			case 'U':
@@ -2628,6 +2800,7 @@ public class Vi {
 	void leaveVisual() {
 		int[] s = selection();
 		if( s != null ) {
+			lastVisual = mode;
 			for(char c : new char[] {'<', '>'}) {
 				Mark old = named.get(c);
 				if( old != null ) {

@@ -322,6 +322,69 @@ public class ViTest {
 	}
 
 	@Test
+	public void theJumpList() throws IOException {
+		Vi vi = open("a\nb\nc\nd\n");
+		vi.feed("3GG<C-o>");
+		assertEquals(2, vi.row());
+		vi.feed("<C-o>");
+		assertEquals(0, vi.row());
+		vi.feed("<Tab>");
+		assertEquals(2, vi.row());
+		vi.feed("<Tab>");
+		assertEquals(3, vi.row());
+		vi.feed("''");
+		assertEquals(2, vi.row());
+	}
+
+	@Test
+	public void theChangeMarksAndList() throws IOException {
+		Vi vi = open("a\nb\nc\n");
+		vi.feed("jxgg'.");
+		assertEquals(1, vi.row());
+		vi = open("a\nb\nc\n");
+		vi.feed("ix<Esc>Gix<Esc>gg");
+		vi.feed("g;");
+		assertEquals(2, vi.row());
+		vi.feed("g;");
+		assertEquals(0, vi.row());
+		vi.feed("g,");
+		assertEquals(2, vi.row());
+		check(new String[][] {
+			{"abc", "A1<Esc>0gi2<Esc>", "abc12"},
+			{"abcdef", "vl<Esc>gvd", "cdef"},
+			{"a\nb\nc", "jmAggd'A", "c"},
+			{"abc\ndef", "jxgg`]x", "abc\nf"},
+		});
+	}
+
+	@Test
+	public void theViewMoves() throws IOException {
+		StringBuilder sb = new StringBuilder();
+		for(int i = 0; i < 100; i++) {
+			sb.append("line").append(i).append('\n');
+		}
+		Vi vi = open(sb.toString());
+		vi.feed("50Gzt");
+		assertEquals(49, vi.top);
+		vi.feed("zb");
+		assertEquals(49-23, vi.top);
+		vi.feed("zz");
+		assertEquals(49-11, vi.top);
+		vi.feed("20z<CR>");
+		assertEquals(19, vi.row());
+		assertEquals(19, vi.top);
+		vi.feed("zq");
+		assertTrue(vi.message().startsWith("zq"), vi.message());
+	}
+
+	@Test
+	public void gaSaysTheCharacter() throws IOException {
+		Vi vi = open("a\n");
+		vi.feed("ga");
+		assertEquals("<a>  97,  Hex 61,  Oct 141", vi.message());
+	}
+
+	@Test
 	public void joiningAndCase() throws IOException {
 		check(new String[][] {
 			{"a\nb", "J", "a b"},
