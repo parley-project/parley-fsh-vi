@@ -396,7 +396,16 @@ public class Vi {
 
 	// ------------------------------------------------------------------ keys
 
+	/** the key mappings and abbreviations (:map, :ab) */
+	final KeyMaps maps = new KeyMaps();
+	/** the keys a mapping turned the typed ones into, read before any more are typed */
+	private final ArrayDeque<Integer> mapped = new ArrayDeque<>();
+	/** the next key starts a command, so a mapping may start there */
+	private boolean cmdStart;
+
 	int key() throws IOException {
+		boolean can = cmdStart || mode == Mode.INSERT || mode == Mode.REPLACE;
+		cmdStart = false;
 		int k;
 		if( nested != null ) {
 			if( nested.isEmpty() ) {
@@ -405,22 +414,76 @@ public class Vi {
 			k = nested.poll();
 		} else if( !replay.isEmpty() ) {
 			k = replay.poll();
+		} else if( !mapped.isEmpty() ) {
+			k = mapped.poll();
 		} else {
-			if( src == null ) {
-				throw new EndOfKeys();
-			}
-			k = src.next();
-			if( k < 0 ) {
-				throw new EndOfKeys();
-			}
-			if( macro != null ) {
-				macro.add(k);
+			for(;;) {
+				k = typed();
+				if( !can ) {
+					break;
+				}
+				k = mapKeys(k);
+				if( k != NO_KEY ) {
+					break;
+				}
 			}
 		}
 		if( rec != null ) {
 			rec.add(k);
 		}
 		return k;
+	}
+
+	private static final int NO_KEY = Integer.MIN_VALUE;
+
+	/** a key that was typed, not one that came from a macro or a mapping */
+	private int typed() throws IOException {
+		if( src == null ) {
+			throw new EndOfKeys();
+		}
+		int k = src.next();
+		if( k < 0 ) {
+			throw new EndOfKeys();
+		}
+		if( macro != null ) {
+			macro.add(k);
+		}
+		return k;
+	}
+
+	/** what a typed key is: itself, or the start of a mapping that is read to its end and replaced by what it maps to */
+	private int mapKeys(int first) throws IOException {
+		char m = mode == Mode.INSERT || mode == Mode.REPLACE ? 'i' : mode == Mode.NORMAL ? 'n' : 'v';
+		if( !maps.any(m) ) {
+			return first;
+		}
+		List<Integer> buf = new ArrayList<>();
+		buf.add(first);
+		for(;;) {
+			KeyMaps.Entry e = maps.exact(m, buf);
+			boolean more = maps.longer(m, buf);
+			if( more ) {
+				try {
+					buf.add(typed());
+					continue;
+				} catch( EndOfKeys x ) {
+					more = false;
+				}
+			}
+			if( e == null ) {
+				// not a mapping: the first key as it is and the rest to be read as they are
+				for(int i = 1; i < buf.size(); i++) {
+					mapped.add(buf.get(i));
+				}
+				return buf.get(0);
+			}
+			List<Integer> out = maps.expand(m, e);
+			if( out.isEmpty() ) {
+				return NO_KEY;
+			}
+			mapped.addAll(out.subList(1, out.size()));
+			return out.get(0);
+		}
 	}
 
 	// ------------------------------------------------------------------ text
@@ -2444,6 +2507,26 @@ public class Vi {
 				int k = key();
 				boolean wasCompleting = completing;
 				completing = false;
+				if( m == Mode.INSERT && maps.hasAbbreviations() && (k == Keys.ESC || k == 3 || k == Keys.CR || k == 10 || k == Keys.TAB
+						|| k >= 32 && k < 0x10000 && k != 127 && cls((char)k, false) != 1) ) {
+					String l = line(row);
+					int st = Math.min(col, l.length());
+					while( st > 0 && cls(l.charAt(st-1), false) == 1 ) {
+						st--;
+					}
+					String rhs = st < col ? maps.abbreviation(l.substring(st, col)) : null;
+					if( rhs != null ) {
+						int old = col-st;
+						change(row, st, row, col, rhs);
+						col = st+rhs.length();
+						if( typed.length() >= old ) {
+							typed.setLength(typed.length()-old);
+							typed.append(rhs);
+						} else {
+							repeatable = false;
+						}
+					}
+				}
 				if( k == Keys.ESC || k == 3 ) {
 					break;
 				}
@@ -2749,6 +2832,7 @@ public class Vi {
 
 	private void normalCommand() throws IOException {
 		rec = null;
+		cmdStart = true;
 		int k = key();
 		msg = "";
 		int reg = 0;
@@ -3341,6 +3425,7 @@ public class Vi {
 	}
 
 	private void visualCommand() throws IOException {
+		cmdStart = true;
 		int k = key();
 		msg = "";
 		int reg = 0;

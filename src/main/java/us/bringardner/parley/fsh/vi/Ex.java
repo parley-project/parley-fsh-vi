@@ -45,6 +45,10 @@ class Ex {
 		{"copy", "2"}, {"join", "1"}, {"global", "1"}, {"vglobal", "1"}, {"normal", "4"}, {"set", "2"}, {"nohlsearch", "3"},
 		{"read", "1"}, {"undo", "1"}, {"redo", "3"}, {"k", "1"}, {"mark", "2"}, {"file", "1"}, {"number", "2"}, {"print", "1"},
 		{"list", "1"}, {"registers", "3"}, {"display", "2"}, {"sort", "3"}, {"syntax", "2"}, {"filetype", "5"}, {"redraw", "4"},
+		{"map", "3"}, {"nmap", "2"}, {"vmap", "2"}, {"imap", "2"}, {"noremap", "2"}, {"nnoremap", "2"}, {"vnoremap", "2"}, {"inoremap", "3"},
+		{"unmap", "3"}, {"nunmap", "3"}, {"vunmap", "2"}, {"iunmap", "2"}, {"mapclear", "4"}, {"nmapclear", "5"}, {"vmapclear", "5"}, {"imapclear", "5"},
+		{"abbreviate", "2"}, {"iabbrev", "2"}, {"noreabbrev", "5"}, {"inoreabbrev", "6"}, {"unabbreviate", "3"}, {"iunabbrev", "3"}, {"abclear", "3"}, {"iabclear", "4"},
+		{"retab", "3"}, {"center", "2"}, {"left", "2"}, {"right", "2"},
 	};
 
 	private final Vi vi;
@@ -71,13 +75,14 @@ class Ex {
 	/** Run what was typed after the colon. */
 	void run(String cmd) throws IOException {
 		String c = cmd.trim();
-		if( !c.isEmpty() ) {
+		if( !c.isEmpty() && !c.startsWith("@") && !c.startsWith("*") ) {
 			lastCommand = c;
 		}
 		exec(c);
 	}
 
 	private void fail(String m) {
+		failed = true;
 		vi.error(m);
 	}
 
@@ -265,8 +270,80 @@ class Ex {
 			fail("E16: Invalid range");
 			return;
 		}
+		String tail = null;
+		if( splitsOnBar(full, arg) ) {
+			StringBuilder head = new StringBuilder();
+			// a | inside the pattern or the replacement of :s is theirs
+			int from = full.equals("substitute") || full.equals("&") ? afterReplacement(rest) : 0;
+			head.append(rest, 0, from);
+			for(int i = from; i < rest.length(); i++) {
+				char c = rest.charAt(i);
+				if( c == '\\' && i+1 < rest.length() && rest.charAt(i+1) == '|' ) {
+					// in a pattern \| is the alternation, anywhere else it is a | that does not end the command
+					if( full.equals("substitute") || full.equals("&") ) {
+						head.append(c);
+					}
+					head.append('|');
+					i++;
+				} else if( c == '|' ) {
+					tail = rest.substring(i+1);
+					break;
+				} else {
+					head.append(c);
+				}
+			}
+			if( tail != null ) {
+				rest = head.toString();
+				arg = rest.trim();
+			}
+		}
+		failed = false;
 		dispatch(full, bang, rest, arg, r1, r2, given);
+		if( tail != null && !failed && !vi.quit ) {
+			exec(tail);
+		}
 	}
+
+	/** where the pattern and the replacement of :s/pat/rep/ end */
+	private static int afterReplacement(String rest) {
+		int i = 0;
+		while( i < rest.length() && rest.charAt(i) == ' ' ) {
+			i++;
+		}
+		if( i >= rest.length() || Character.isLetterOrDigit(rest.charAt(i)) || rest.charAt(i) == '|' || rest.charAt(i) == '"' ) {
+			return 0;
+		}
+		char d = rest.charAt(i++);
+		for(int part = 0; part < 2; part++) {
+			while( i < rest.length() && rest.charAt(i) != d ) {
+				i += rest.charAt(i) == '\\' ? 2 : 1;
+			}
+			if( i < rest.length() ) {
+				i++;
+			}
+		}
+		return Math.min(i, rest.length());
+	}
+
+	/** most commands end at a |, and the next command follows; these take it as part of their argument */
+	private static boolean splitsOnBar(String full, String arg) {
+		switch( full ) {
+		case "global":
+		case "vglobal":
+		case "normal":
+		case "!":
+		case "@":
+		case "*":
+			return false;
+		case "read":
+		case "write":
+			return !arg.startsWith("!");
+		default:
+			return true;
+		}
+	}
+
+	private boolean failed;
 
 	private String commandName() {
 		char c = peek();
@@ -277,7 +354,7 @@ class Ex {
 			}
 			return s.substring(st, pos);
 		}
-		if( c == '&' || c == '=' || c == '#' || c == '!' || c == '@' || c == '~' ) {
+		if( c == '&' || c == '=' || c == '#' || c == '!' || c == '@' || c == '~' || c == '*' ) {
 			pos++;
 			return String.valueOf(c);
 		}
@@ -545,6 +622,52 @@ class Ex {
 		case "!":
 			shell(arg, given, r1, r2);
 			return;
+		case "@":
+		case "*":
+			atRegister(arg);
+			return;
+		case "map":
+		case "noremap":
+		case "unmap":
+		case "mapclear":
+			mapping(c, "nv", arg);
+			return;
+		case "nmap":
+		case "nnoremap":
+		case "nunmap":
+		case "nmapclear":
+			mapping(c, "n", arg);
+			return;
+		case "vmap":
+		case "vnoremap":
+		case "vunmap":
+		case "vmapclear":
+			mapping(c, "v", arg);
+			return;
+		case "imap":
+		case "inoremap":
+		case "iunmap":
+		case "imapclear":
+			mapping(c, "i", arg);
+			return;
+		case "abbreviate":
+		case "iabbrev":
+		case "noreabbrev":
+		case "inoreabbrev":
+		case "unabbreviate":
+		case "iunabbrev":
+		case "abclear":
+		case "iabclear":
+			abbreviation(c, arg);
+			return;
+		case "retab":
+			retab(bang, arg, given == 0 ? 1 : r1, given == 0 ? vi.lines() : r2);
+			return;
+		case "center":
+		case "left":
+		case "right":
+			align(c, arg, r1, r2);
+			return;
 		default:
 			fail("E492: Not an editor command: "+s.trim());
 			return;
@@ -568,6 +691,236 @@ class Ex {
 			}
 		}
 		return new int[] {reg, count};
+	}
+
+	// ------------------------------------------------------------------ mappings, abbreviations, retab, center
+
+	/** :@x runs the lines of register x as ex commands; :@: the last command; :@@ the last register run */
+	private char lastAt;
+
+	private void atRegister(String arg) throws IOException {
+		char name = arg.isEmpty() ? '@' : arg.charAt(0);
+		if( name == '@' ) {
+			if( lastAt == 0 ) {
+				fail("E748: No previously used register");
+				return;
+			}
+			name = lastAt;
+		}
+		if( name == ':' ) {
+			repeat();
+			return;
+		}
+		Vi.Reg r = vi.reg(name);
+		if( r == null ) {
+			fail("E748: No previously used register");
+			return;
+		}
+		lastAt = name;
+		String keepS = s;
+		int keepPos = pos;
+		try {
+			String text = r.text;
+			for(String line : text.split("\n", -1)) {
+				if( vi.quit || bad ) {
+					break;
+				}
+				if( !line.trim().isEmpty() ) {
+					exec(line);
+				}
+			}
+		} finally {
+			s = keepS;
+			pos = keepPos;
+		}
+	}
+
+	private static int[] keysOf(String t) {
+		return Keys.parse(t);
+	}
+
+	/** :map lhs rhs, :unmap lhs, :mapclear and the forms for one mode */
+	private void mapping(String cmd, String modes, String arg) {
+		boolean un = cmd.endsWith("unmap");
+		boolean clear = cmd.endsWith("mapclear");
+		boolean nore = cmd.endsWith("noremap");
+		if( clear ) {
+			for(char m : modes.toCharArray()) {
+				vi.maps.clear(m);
+			}
+			return;
+		}
+		String[] w = arg.trim().split("\\s+", 2);
+		if( w[0].isEmpty() ) {
+			StringBuilder sb = new StringBuilder();
+			for(char m : modes.toCharArray()) {
+				for(KeyMaps.Entry e : vi.maps.list(m)) {
+					sb.append(sb.length() > 0 ? "; " : "").append(m).append(' ').append(KeyMaps.show(e.lhs)).append(' ').append(e.noremap ? '*' : ' ').append(KeyMaps.show(e.rhs));
+				}
+			}
+			vi.msg = sb.length() == 0 ? "No mapping found" : sb.toString();
+			return;
+		}
+		int[] lhs = keysOf(w[0]);
+		if( un ) {
+			boolean any = false;
+			for(char m : modes.toCharArray()) {
+				any |= vi.maps.remove(m, lhs);
+			}
+			if( !any ) {
+				fail("E31: No such mapping");
+			}
+			return;
+		}
+		if( w.length < 2 ) {
+			StringBuilder sb = new StringBuilder();
+			for(char m : modes.toCharArray()) {
+				for(KeyMaps.Entry e : vi.maps.list(m)) {
+					if( java.util.Arrays.equals(e.lhs, lhs) ) {
+						sb.append(sb.length() > 0 ? "; " : "").append(m).append(' ').append(KeyMaps.show(e.lhs)).append(' ').append(e.noremap ? '*' : ' ').append(KeyMaps.show(e.rhs));
+					}
+				}
+			}
+			vi.msg = sb.length() == 0 ? "No mapping found" : sb.toString();
+			return;
+		}
+		int[] rhs = keysOf(w[1]);
+		for(char m : modes.toCharArray()) {
+			vi.maps.add(m, lhs, rhs, nore);
+		}
+	}
+
+	/** :ab lhs rhs, :unab lhs, :abclear */
+	private void abbreviation(String cmd, String arg) {
+		if( cmd.endsWith("abclear") ) {
+			vi.maps.clearAbbreviations();
+			return;
+		}
+		String[] w = arg.trim().split("\\s+", 2);
+		if( cmd.endsWith("unabbreviate") || cmd.equals("iunabbrev") ) {
+			if( w[0].isEmpty() || !vi.maps.unabbreviate(w[0]) ) {
+				fail("E24: No such abbreviation");
+			}
+			return;
+		}
+		if( w[0].isEmpty() ) {
+			StringBuilder sb = new StringBuilder();
+			for(java.util.Map.Entry<String, String> e : vi.maps.abbreviations().entrySet()) {
+				sb.append(sb.length() > 0 ? "; " : "").append("i  ").append(e.getKey()).append("  ").append(e.getValue());
+			}
+			vi.msg = sb.length() == 0 ? "No abbreviation found" : sb.toString();
+			return;
+		}
+		if( w.length < 2 ) {
+			String r = vi.maps.abbreviation(w[0]);
+			vi.msg = r == null ? "No abbreviation found" : "i  "+w[0]+"  "+r;
+			return;
+		}
+		for(int i = 0; i < w[0].length(); i++) {
+			if( !Character.isLetterOrDigit(w[0].charAt(i)) && w[0].charAt(i) != '_' ) {
+				fail("E474: Invalid argument: only letters, digits and _ in an abbreviation");
+				return;
+			}
+		}
+		vi.maps.abbreviate(w[0], w[1]);
+	}
+
+	/** :retab[!] [N]: white space with a tab in it (all of it with !) becomes tabs and spaces for the new tab stop */
+	private void retab(boolean all, String arg, int r1, int r2) {
+		int old = vi.opt.tabStop;
+		int ts = old;
+		if( !arg.isEmpty() ) {
+			try {
+				ts = Integer.parseInt(arg.trim());
+			} catch( NumberFormatException e ) {
+				fail("E474: Invalid argument: "+arg);
+				return;
+			}
+			if( ts < 1 || ts > 9999 ) {
+				fail("E487: Argument must be positive");
+				return;
+			}
+		}
+		int changed = 0;
+		for(int r = r1-1; r <= r2-1; r++) {
+			String line = vi.line(r);
+			StringBuilder out = new StringBuilder();
+			int col = 0;
+			int i = 0;
+			while( i < line.length() ) {
+				char c = line.charAt(i);
+				if( c != ' ' && c != '\t' ) {
+					out.append(c);
+					col++;
+					i++;
+					continue;
+				}
+				int start = col;
+				boolean tab = false;
+				int j = i;
+				while( j < line.length() && (line.charAt(j) == ' ' || line.charAt(j) == '\t') ) {
+					if( line.charAt(j) == '\t' ) {
+						tab = true;
+						col += old-col%old;
+					} else {
+						col++;
+					}
+					j++;
+				}
+				if( tab || all ) {
+					if( vi.opt.expandTab ) {
+						for(int k = start; k < col; k++) {
+							out.append(' ');
+						}
+					} else {
+						int at = start;
+						while( (at/ts+1)*ts <= col ) {
+							out.append('\t');
+							at = (at/ts+1)*ts;
+						}
+						for(; at < col; at++) {
+							out.append(' ');
+						}
+					}
+				} else {
+					out.append(line, i, j);
+				}
+				i = j;
+			}
+			String res = out.toString();
+			if( !res.equals(line) ) {
+				vi.change(r, 0, r, line.length(), res);
+				changed++;
+			}
+		}
+		vi.opt.tabStop = ts;
+		vi.msg = changed+(changed == 1 ? " line" : " lines")+" retabbed";
+	}
+
+	/** :center [width], :left [indent], :right [width] */
+	private void align(String cmd, String arg, int r1, int r2) {
+		int n = cmd.equals("left") ? 0 : vi.opt.textWidth > 0 ? vi.opt.textWidth : 80;
+		if( !arg.isEmpty() ) {
+			try {
+				n = Integer.parseInt(arg.trim());
+			} catch( NumberFormatException e ) {
+				fail("E474: Invalid argument: "+arg);
+				return;
+			}
+		}
+		for(int r = r1-1; r <= r2-1; r++) {
+			String line = vi.line(r);
+			String t = line.trim();
+			int w = t.isEmpty() ? 0 : cmd.equals("left") ? n : cmd.equals("right") ? n-vi.displayCol(t, t.length()) : (n-vi.displayCol(t, t.length()))/2;
+			String res = t.isEmpty() ? "" : vi.indentString(Math.max(0, w))+t;
+			if( cmd.equals("left") && !t.isEmpty() ) {
+				res = vi.indentString(Math.max(0, n))+t;
+			}
+			if( !res.equals(line) ) {
+				vi.change(r, 0, r, line.length(), res);
+			}
+		}
+		vi.setCursor(r2-1, vi.firstNonBlank(r2-1));
 	}
 
 	// ------------------------------------------------------------------ files
@@ -786,6 +1139,9 @@ class Ex {
 			fail("E486: Invalid pattern: "+pat);
 			return;
 		}
+		if( !rep.startsWith("\\=") ) {
+			rep = previous(rep);
+		}
 		vi.lastSubPattern = pat;
 		vi.lastSubReplace = rep;
 		vi.lastSubFlags = flags;
@@ -823,7 +1179,14 @@ class Ex {
 						stop = true;
 					}
 				}
-				out.append(line, at, Vi.mstart(m)).append(expand(rep, m));
+				String with;
+				try {
+					with = replacement(rep, m, r);
+				} catch( Expr.Error x ) {
+					fail(x.getMessage());
+					return;
+				}
+				out.append(line, at, Vi.mstart(m)).append(with);
 				at = Vi.mend(m);
 				here++;
 				if( !global || stop ) {
@@ -858,6 +1221,44 @@ class Ex {
 		vi.col = vi.firstNonBlank(vi.row);
 		vi.want = vi.col;
 		vi.msg = subs+(subs == 1 ? " substitution" : " substitutions")+" on "+changed+(changed == 1 ? " line" : " lines");
+	}
+
+	/** a ~ in a replacement is the replacement the last :s used */
+	private String previous(String rep) {
+		if( rep.indexOf('~') < 0 ) {
+			return rep;
+		}
+		String before = vi.lastSubReplace == null ? "" : vi.lastSubReplace;
+		StringBuilder sb = new StringBuilder();
+		for(int i = 0; i < rep.length(); i++) {
+			char c = rep.charAt(i);
+			if( c == '\\' && i+1 < rep.length() ) {
+				sb.append(c).append(rep.charAt(++i));
+			} else if( c == '~' ) {
+				sb.append(before);
+			} else {
+				sb.append(c);
+			}
+		}
+		return sb.toString();
+	}
+
+	/** what one match is replaced with: the replacement, or the value of the expression if it starts with \= */
+	private String replacement(String rep, Matcher m, int row) {
+		if( !rep.startsWith("\\=") ) {
+			return expand(rep, m);
+		}
+		return Expr.eval(rep.substring(2), new Expr.Context() {
+			@Override
+			public String submatch(int n) {
+				return Vi.mgroup(m, n);
+			}
+
+			@Override
+			public long line(String what) {
+				return what.equals("$") ? vi.lines() : what.equals(".") ? row+1 : vi.markRow(what.isEmpty() ? '.' : what.charAt(0))+1;
+			}
+		});
 	}
 
 	/** what a match is replaced with: & is the match, \1 to \9 the groups, \n \r a line break, \t a tab, and the case changes u U l L e E after a backslash */

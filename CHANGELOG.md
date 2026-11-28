@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-11-28: mappings, abbreviations, more ex
+
+- `:map :nmap :vmap :imap`, the `noremap` forms, `:unmap` and `:mapclear`; recursive mappings are looked through to 20 deep. The code is in `KeyMaps`.
+- `:ab`, `:unab`, `:abclear`: abbreviations in insert mode.
+- `:@x` runs the lines of a register as ex commands; `:@:` repeats the last one.
+- `:retab[!] [N]`, `:center`, `:left`, `:right`; `|` ends a command and starts the next (`:g`, `:normal` and `:!` take it as part of their argument).
+- `:s` replacement `~` (the previous replacement) and `\=expression`; the evaluator is `Expr`.
+- Not built: folds, `:split`, `:next` and several buffers (the editor holds one file).
+
 ## 2026-11-28: insert keys, formatting, filters
 
 - Insert mode: `Ctrl-A` (insert what was last inserted), `Ctrl-@` (the same, then leave), `Ctrl-Y` and `Ctrl-E` (the character above or below), `Ctrl-O` (one normal command), `Ctrl-N` and `Ctrl-P` (complete the word from the words in the text).

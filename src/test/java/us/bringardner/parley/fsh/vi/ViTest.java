@@ -23,6 +23,7 @@ package us.bringardner.parley.fsh.vi;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
 
 import java.io.File;
 import java.io.IOException;
@@ -713,4 +714,157 @@ public class ViTest {
 		vi.feed("x:wq<CR>");
 		assertEquals("ne\r\ntwo\r\n", read("a.txt"));
 	}
+
+	@Test
+	public void mappings() throws IOException {
+		check(new String[][] {
+			{"a b c", ":nmap Q dw<CR>Q", "b c"},
+			{"a\nb\nc", ":nnoremap Q jx<CR>Q", "a\n\nc"},
+			{"abc", ":imap jk <lt>Esc>Ahi<CR>ixjk<Esc>", "xabchi"},
+			{"abc", ":imap jk <lt>Esc>Ahi<CR>ij<Esc>", "jabc"},
+			{"abc", ":nmap x dd<CR>:nunmap x<CR>x", "bc"},
+			{"abc", ":nmap A x<CR>:nmap B A<CR>B", "bc"},
+			{"abc", ":nmap Q x<CR>:nnoremap B Q<CR>B", "abc"},
+			{"a b", ":map gz dw<CR>gz", "b"},
+			{"one two", ":nmap ab dw<CR>:nmap abc x<CR>abc", "ne two"},
+			{"one two", ":nmap ab dw<CR>abz", "two"},
+		});
+	}
+
+	@Test
+	public void mappingsCanBeListed() throws IOException {
+		Vi vi = open("x\n");
+		vi.feed(":nmap Q dw<CR>:nmap<CR>");
+		assertTrue(vi.message().contains("Q"), vi.message());
+		vi.feed(":nmapclear<CR>:nmap<CR>");
+		assertTrue(vi.message().startsWith("No mapping"), vi.message());
+		vi.feed(":nunmap Q<CR>");
+		assertTrue(vi.message().startsWith("E31"), vi.message());
+	}
+
+	@Test
+	public void abbreviations() throws IOException {
+		check(new String[][] {
+			{"", ":ab teh the<CR>iteh <Esc>", "the "},
+			{"", ":ab teh the<CR>iteh<Esc>", "the"},
+			{"", ":ab teh the<CR>iteh<CR>x<Esc>", "the\nx"},
+			{"", ":ab teh the<CR>ithe tehx <Esc>", "the tehx "},
+			{"", ":ab teh the<CR>:unab teh<CR>iteh <Esc>", "teh "},
+			{"", ":ab teh the<CR>:abclear<CR>iteh <Esc>", "teh "},
+			{"", ":ab teh the<CR>ia teh.<Esc>", "a the."},
+		});
+	}
+
+	@Test
+	public void executeARegister() throws IOException {
+		check(new String[][] {
+			{"a\nb", "Go1,2s/$/!/<Esc>\"ayy:@a<CR>", "a!\nb!\n1,2s/$/!/"},
+			{"a\nb\nc", "Goxx<Esc>0\"ayy:@a<CR>", "a\nb\nc\nxx"},
+			{"a b", ":s/a/A/<CR>:@:<CR>", "A b"},
+			{"a\nb", "yyp:s/a/Z/<CR>j@:", "a\nZ\nb"},
+		});
+		check(new String[][] {
+			{"a\nb\nc\n:%s/$/;/", "G\"ayyk:@a<CR>", "a;\nb;\nc;\n:%s/$/;/;"},
+		});
+	}
+
+	@Test
+	public void retab() throws IOException {
+		check(new String[][] {
+			{"\tx", ":set et<CR>:retab<CR>", "        x"},
+			{"\t\tx", ":set et ts=4<CR>:retab<CR>", "        x"},
+			{"        x", ":retab!<CR>", "\tx"},
+			{"        x", ":retab<CR>", "        x"},
+			{"\tx", ":retab 4<CR>", "\t\tx"},
+			{"a\tb", ":set et<CR>:retab<CR>", "a       b"},
+			{"\t\tx", ":set et<CR>:retab 4<CR>", "                x"},
+			{"  \tx", ":retab 4<CR>", "\t\tx"},
+		});
+	}
+
+	@Test
+	public void centerLeftRight() throws IOException {
+		check(new String[][] {
+			{"ab", ":center 10<CR>", "    ab"},
+			{"  ab  ", ":set et<CR>:right 10<CR>", "        ab"},
+			{"      ab", ":left<CR>", "ab"},
+			{"ab", ":left 3<CR>", "   ab"},
+			{"a\nbb", ":%center 6<CR>", "  a\n  bb"},
+			{"a\n\nb", ":%right 4<CR>", "   a\n\n   b"},
+		});
+	}
+
+	@Test
+	public void substituteWithTildeAndExpressions() throws IOException {
+		check(new String[][] {
+			{"a b", ":s/a/X/<CR>:s/b/~Y/<CR>", "X XY"},
+			{"a b", ":s/a/X/<CR>:s/b/\\~/<CR>", "X ~"},
+			{"1 2 3", ":s/\\d/\\=submatch(0)*2/g<CR>", "2 4 6"},
+			{"a\nb\nc", ":%s/^/\\=line('.').': '/<CR>", "1: a\n2: b\n3: c"},
+			{"hello", ":s/\\w\\+/\\=toupper(submatch(0))/<CR>", "HELLO"},
+			{"abc", ":s/b/\\=len(submatch(0)) + 10/<CR>", "a11c"},
+			{"abc", ":s/b/\\=submatch(0) . submatch(0)/<CR>", "abbc"},
+			{"abc", ":s/b/\\=1 == 1 ? 'y' : 'n'/<CR>", "ayc"},
+			{"abc", ":s/b/\\=repeat('-', 3)/<CR>", "a---c"},
+			{"a\nb\nc", ":%s/$/\\=line('$')/<CR>", "a3\nb3\nc3"},
+		});
+	}
+
+	@Test
+	public void aBadExpressionIsAnError() throws IOException {
+		Vi vi = open("abc\n");
+		vi.feed(":s/b/\\=nosuch(1)/<CR>");
+		assertTrue(vi.message().startsWith("E117"), vi.message());
+		assertEquals("abc", vi.text());
+		vi.feed(":s/b/\\=(1/<CR>");
+		assertTrue(vi.message().startsWith("E11"), vi.message());
+		assertEquals("abc", vi.text());
+	}
+
+	@Test
+	public void globalRunsNormalCommandsAndNestsThem() throws IOException {
+		check(new String[][] {
+			{"a1\nb\na2", ":g/a/normal Ax<CR>", "a1x\nb\na2x"},
+			{"a1\nb\na2", ":g/a/normal dd<CR>", "b"},
+			{"a1\nb\na2", ":v/a/normal Ax<CR>", "a1\nbx\na2"},
+			{"a\nb\na", ":g/a/s/a/c/|s/c/d/<CR>", "d\nb\nd"},
+			{"a\nb", ":g/./normal 2Ax<CR>", "axx\nbxx"},
+			{"a b\nc", ":g/a/normal wD<CR>", "a \nc"},
+		});
+	}
+
+	@Test
+	public void expressionsAreEvaluated() {
+		Expr.Context c = new Expr.Context() {
+			@Override
+			public String submatch(int n) {
+				return "m"+n;
+			}
+
+			@Override
+			public long line(String what) {
+				return 7;
+			}
+		};
+		assertEquals("7", Expr.eval("1+2*3", c));
+		assertEquals("9", Expr.eval("(1+2)*3", c));
+		assertEquals("ab", Expr.eval("'a'.'b'", c));
+		assertEquals("a b", Expr.eval("\"a\" . ' ' . 'b'", c));
+		assertEquals("m1", Expr.eval("submatch(1)", c));
+		assertEquals("1", Expr.eval("3 > 2 && 1", c));
+		assertEquals("0", Expr.eval("!1", c));
+		assertEquals("it's", Expr.eval("'it''s'", c));
+		assertEquals("-3", Expr.eval("-3", c));
+		assertEquals("1", Expr.eval("7 % 3", c));
+		assertEquals("bc", Expr.eval("strpart('abcd', 1, 2)", c));
+		assertEquals("12", Expr.eval("'1' . 2", c));
+		assertEquals("4", Expr.eval("'1' + 3", c));
+		try {
+			Expr.eval("1 +", c);
+			fail("an incomplete expression");
+		} catch( Expr.Error e ) {
+			assertTrue(e.getMessage().startsWith("E15"));
+		}
+	}
+
 }

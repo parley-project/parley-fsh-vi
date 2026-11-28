@@ -31,11 +31,13 @@ Install `parley-fsh-scribe` first (`mvn install` there), then `mvn package` here
 9. Patterns: `\{n,m}` `\{-n,m}` `\v` `\%(` `\zs` `\ze` `\@=` `\@!` `\@<=` `\@<!` `\c` `\C`; `hls` draws the matches, `is` shows where a search being typed goes.
 10. `.` repeats a change made on a selection, on the same amount of text from the cursor.
 11. Visual block (`Ctrl-V`): `d x D y p P c C I A r u U ~ o O $`, put back as a rectangle with short lines padded; columns are screen columns, so tabs line up. `>` `<` `J` work on the whole lines of the block.
-12. `ZZ` and `ZQ`. A failed save keeps a copy of the text, and says where.
+12. Mappings: `:map :nmap :vmap :imap` and the `noremap` forms, `:unmap`, `:mapclear` (`<Esc> <CR> <C-x> <Space> <lt>` are written as in `:normal`). A key that starts a longer mapping waits for the next key; there is no timeout. Abbreviations in insert mode: `:ab lhs rhs`, `:unab`, `:abclear` (the word before the cursor is replaced when you type a non-word character, `<CR>`, `<Tab>` or `<Esc>`).
+13. More ex: `:@x` (run a register as ex commands), `:@:`, `:retab[!] [N]`, `:center :left :right`, `|` between commands, `:s` with `~` (the last replacement) and `\=expr` (numbers, strings, `. + - * / %`, comparisons, `?:`, `submatch() line() toupper() tolower() len() strpart() repeat() trim() str2nr() abs()`).
+14. `ZZ` and `ZQ`. A failed save keeps a copy of the text, and says where.
 
 ## Not yet
 
-1. Sentence motions `( )`, `:!` and a shell, a startup file.
+1. Folds (`zf zo zc ...`), more than one file or window (`:split`, `:next`, `:wn`, buffers), a startup file.
 2. `Ctrl-E` and `Ctrl-Y` only scroll the view; searches and patterns work on one line.
 
 ## Building
