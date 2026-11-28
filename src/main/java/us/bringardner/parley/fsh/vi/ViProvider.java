@@ -58,7 +58,7 @@ public class ViProvider implements EditorProvider {
 		Vi vi = new Vi(stored);
 		Object user = new Object();
 		NativeKeyboard.lendTerminal(user);
-		Runnable restoreSignals = SuspendGuard.install();
+		Runnable restoreSignals = SuspendGuard.install(()->{});
 		try {
 			Tui.run(screen->new ViView(screen, vi).run());
 		} finally {
