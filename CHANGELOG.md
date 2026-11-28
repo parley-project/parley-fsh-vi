@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-11-28: the build installs the plugin
+
+- `mvn package` copies the `-plugin` jar to `~/.parley/fsh/plugins` as `parley-fsh-vi.jar` (the copy step is in parley-parent). `-Dparley.fsh.plugins.skipInstall=true` turns the copy off (CI, release builds); `-Dparley.fsh.plugins.dir=DIR` copies somewhere else.
+
 ## 2026-11-28: startup file
 
 - vi does `$VIRC` or `~/.virc` when it starts, and `:source file` does any file: ex commands one per line, `"` for comments. A line that fails is reported with its number and the rest still run. A file that sources itself stops at 10 deep.

@@ -14,9 +14,9 @@ parley:mx1> alias edit='edit --with vi'
 
 ## Installing
 
-Install `parley-fsh-scribe` first (`mvn install` there), then `mvn package` here, and put
-`target/parley-fsh-vi-VERSION-plugin.jar` in `~/.parley/fsh/plugins` or
-`/usr/local/lib/parley/fsh/plugins`. Start fsh again; `plugins` lists it under "editors".
+Install `parley-fsh-scribe` first (`mvn install` there), then `mvn package` here: it copies the plugin
+jar to `~/.parley/fsh/plugins` as `parley-fsh-vi.jar`. (`-Dparley.fsh.plugins.skipInstall=true` turns the copy off (CI, release builds); `-Dparley.fsh.plugins.dir=DIR` copies somewhere else.) For everyone, put
+`target/parley-fsh-vi-VERSION-plugin.jar` in `/usr/local/lib/parley/fsh/plugins`. Start fsh again; `plugins` lists it under "editors".
 
 ## What it does
 
