@@ -1,0 +1,41 @@
+# parley-fsh-vi
+
+A vi for [fsh](../parley-fsh)'s `edit` command: an fsh plugin (one jar in a plugin folder) that
+implements `EditorProvider`. Like [Scribe](../parley-fsh-scribe) it edits a file **where it is**, on
+any file system fsh is connected to, and saves it with Scribe's safe save (a check that the file
+has not changed, the lock, line endings and final newline kept). It shares Scribe's `Stored`,
+`Document` (undo) and `SuspendGuard`.
+
+```
+parley:mx1> edit --list
+parley:mx1> edit --with vi /mx1/etc/aliases
+parley:mx1> alias edit='edit --with vi'
+```
+
+## Installing
+
+Install `parley-fsh-scribe` first (`mvn install` there), then `mvn package` here, and put
+`target/parley-fsh-vi-VERSION-plugin.jar` in `~/.parley/fsh/plugins` or
+`/usr/local/lib/parley/fsh/plugins`. Start fsh again; `plugins` lists it under "editors".
+
+## What it does
+
+1. Modes: normal, insert, replace (`R`), visual (`v`, `V`) and the `:` command line.
+2. Motions with counts: `h j k l w W b B e E ge 0 ^ $ f F t T ; , % { } ( ) H M L G gg`, `/ ? n N * #`, marks `` ma 'a `a ``.
+3. Operators: `d c y > < g~ gu gU`, doubled for lines, with motions and text objects (`iw aw i" a" i( a( i{ a{ i[ a[ i< a< ip ap`).
+4. Other editing: `x X D C s S r ~ J gJ p P . u Ctrl-R Ctrl-A Ctrl-X`, `i a I A o O`.
+5. Registers: `""`, `"0`, `"1`-`"9`, `"-`, `"a`-`"z` (`"A` appends), `"_`; macros `q` and `@`.
+6. Ex commands: `:w :wq :x :q :q! :e! :r :s :& :g :v :d :y :pu :m :t :co :j :> :< :normal :set :noh :u :red :k :f := :nu :p :reg :sort`, with ranges (`%`, `.`, `$`, numbers, `'a`, `/pat/`, `+n`, `;`).
+7. `:s` flags `g c i I e &`, with `& \1`-`\9 \n \r \t \u \U \l \L \e \E` in the replacement. `:g` is one undo.
+8. Options (`:set`): `ai et ic scs ws nu sw ts`.
+9. `ZZ` and `ZQ`. A failed save keeps a copy of the text, and says where.
+
+## Not yet
+
+1. Visual block, sentence motions `( )`, `:!` and a shell, a startup file.
+2. `.` does not repeat a visual operation.
+3. `Ctrl-E` and `Ctrl-Y` only scroll the view; searches and patterns work on one line.
+
+## Building
+
+`mvn package` (Java 11). The plugin jar includes Lanterna, the Lanterna `Tui`, and the Scribe classes it uses.

@@ -1,0 +1,1098 @@
+/**
+ * <PRE>
+ *
+ * Copyright Tony Bringardner 2026 <A href="http://bringardner.com/tony">Tony Bringardner</A>
+ *
+ *   Licensed under the Apache License, Version 2.0 (the "License");
+ *   you may not use this file except in compliance with the License.
+ *   You may obtain a copy of the License at
+ *
+ *       <A href="http://www.apache.org/licenses/LICENSE-2.0">http://www.apache.org/licenses/LICENSE-2.0</A>
+ *
+ *   Unless required by applicable law or agreed to in writing, software
+ *   distributed under the License is distributed on an "AS IS" BASIS,
+ *   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *   See the License for the specific language governing permissions and
+ *   limitations under the License.
+ *  </PRE>
+ *
+ *	@author Tony Bringardner
+ */
+package us.bringardner.parley.fsh.vi;
+
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.regex.PatternSyntaxException;
+
+import us.bringardner.parley.files.FileSource;
+import us.bringardner.parley.fsh.scribe.Stored;
+
+/**
+ * The commands typed after a colon: :w :q :wq :x :e! :r :s :g :v :d :y :pu :m :t :j :&gt; :&lt; :normal :set :sort
+ * :k :u :red :noh :f :nu :p :&amp; and a line number or range with nothing after it. A range is lines
+ * separated by , or ; : a number, . $ % 'x /pat/ ?pat? and + or - an amount.
+ */
+final class Ex {
+
+	/** the commands, the shortest a name can be and the full name */
+	private static final String[][] COMMANDS = {
+		{"write", "1"}, {"wq", "2"}, {"wall", "2"}, {"wqall", "3"}, {"xit", "1"}, {"xall", "2"}, {"quit", "1"}, {"qall", "2"},
+		{"edit", "1"}, {"substitute", "1"}, {"delete", "1"}, {"yank", "1"}, {"put", "2"}, {"move", "1"}, {"t", "1"},
+		{"copy", "2"}, {"join", "1"}, {"global", "1"}, {"vglobal", "1"}, {"normal", "4"}, {"set", "2"}, {"nohlsearch", "3"},
+		{"read", "1"}, {"undo", "1"}, {"redo", "3"}, {"k", "1"}, {"mark", "2"}, {"file", "1"}, {"number", "2"}, {"print", "1"},
+		{"list", "1"}, {"registers", "3"}, {"display", "2"}, {"sort", "3"}, {"syntax", "2"}, {"filetype", "5"}, {"redraw", "4"},
+	};
+
+	private final Vi vi;
+	private String lastCommand;
+	private String s;
+	private int pos;
+
+	Ex(Vi vi) {
+		this.vi = vi;
+	}
+
+	/** do the command last typed again (@:) */
+	void repeat() throws IOException {
+		if( lastCommand != null ) {
+			exec(lastCommand);
+		}
+	}
+
+	/** Run what was typed after the colon. */
+	void run(String cmd) throws IOException {
+		String c = cmd.trim();
+		if( !c.isEmpty() ) {
+			lastCommand = c;
+		}
+		exec(c);
+	}
+
+	private void fail(String m) {
+		vi.error(m);
+	}
+
+	private char peek() {
+		return pos < s.length() ? s.charAt(pos) : 0;
+	}
+
+	private void blanks() {
+		while( pos < s.length() && (s.charAt(pos) == ' ' || s.charAt(pos) == '\t') ) {
+			pos++;
+		}
+	}
+
+	// ------------------------------------------------------------------ ranges
+
+	private boolean bad;
+
+	/** a line number, 1-based (0 is before the first line), or null if there is none here */
+	private Integer address() {
+		blanks();
+		char c = peek();
+		Integer base = null;
+		if( c == '.' ) {
+			pos++;
+			base = vi.row+1;
+		} else if( c == '$' ) {
+			pos++;
+			base = vi.lines();
+		} else if( Character.isDigit(c) ) {
+			int st = pos;
+			while( Character.isDigit(peek()) ) {
+				pos++;
+			}
+			base = Integer.parseInt(s.substring(st, pos));
+		} else if( c == '\'' ) {
+			pos++;
+			char name = peek();
+			pos++;
+			int r = vi.markRow(name);
+			if( r < 0 ) {
+				fail("E20: Mark not set");
+				bad = true;
+				return null;
+			}
+			base = r+1;
+		} else if( c == '/' || c == '?' ) {
+			pos++;
+			String pat = until(c);
+			if( !pat.isEmpty() && !vi.setPattern(pat) ) {
+				bad = true;
+				return null;
+			}
+			if( vi.lastPattern == null ) {
+				fail("E35: No previous regular expression");
+				bad = true;
+				return null;
+			}
+			int[] p = vi.nextMatch(vi.lastPattern, c == '/' ? vi.row : vi.row, c == '/' ? Integer.MAX_VALUE/2 : 0, c == '/');
+			if( p == null ) {
+				bad = true;
+				return null;
+			}
+			base = p[0]+1;
+		}
+		for(;;) {
+			blanks();
+			char o = peek();
+			if( o != '+' && o != '-' ) {
+				break;
+			}
+			pos++;
+			int st = pos;
+			while( Character.isDigit(peek()) ) {
+				pos++;
+			}
+			int n = pos > st ? Integer.parseInt(s.substring(st, pos)) : 1;
+			if( base == null ) {
+				base = vi.row+1;
+			}
+			base += o == '+' ? n : -n;
+		}
+		return base;
+	}
+
+	/** the text up to the next delimiter that is not escaped (the delimiter is passed) */
+	private String until(char d) {
+		StringBuilder sb = new StringBuilder();
+		while( pos < s.length() ) {
+			char c = s.charAt(pos++);
+			if( c == '\\' && pos < s.length() ) {
+				char n = s.charAt(pos++);
+				if( n == d ) {
+					// an escaped delimiter is the character itself, unless that is special
+					if( "/?".indexOf(d) < 0 ) {
+						sb.append('\\');
+					}
+					sb.append(n);
+				} else {
+					sb.append('\\').append(n);
+				}
+				continue;
+			}
+			if( c == d ) {
+				return sb.toString();
+			}
+			sb.append(c);
+		}
+		return sb.toString();
+	}
+
+	// ------------------------------------------------------------------ one command
+
+	private void exec(String cmd) throws IOException {
+		s = cmd;
+		pos = 0;
+		bad = false;
+		while( peek() == ':' || peek() == ' ' ) {
+			pos++;
+		}
+		int r1 = vi.row+1;
+		int r2 = r1;
+		int given = 0;
+		blanks();
+		if( peek() == '%' ) {
+			pos++;
+			r1 = 1;
+			r2 = vi.lines();
+			given = 2;
+		} else {
+			Integer a = address();
+			if( bad ) {
+				return;
+			}
+			if( a != null ) {
+				r1 = a;
+				r2 = a;
+				given = 1;
+			}
+			while( peek() == ',' || peek() == ';' ) {
+				boolean semi = peek() == ';';
+				pos++;
+				if( semi && given > 0 ) {
+					vi.setCursor(Math.max(1, Math.min(r2, vi.lines()))-1, 0);
+				}
+				Integer b = address();
+				if( bad ) {
+					return;
+				}
+				r1 = given > 0 ? r2 : vi.row+1;
+				r2 = b == null ? vi.row+1 : b;
+				given = 2;
+			}
+		}
+		if( r1 > r2 ) {
+			int t = r1;
+			r1 = r2;
+			r2 = t;
+		}
+		blanks();
+		if( pos >= s.length() ) {
+			if( given > 0 ) {
+				gotoLine(r2);
+			}
+			return;
+		}
+		String name = commandName();
+		boolean bang = false;
+		if( peek() == '!' && !name.equals("!") ) {
+			bang = true;
+			pos++;
+		}
+		String full = resolve(name);
+		if( full == null ) {
+			fail("E492: Not an editor command: "+s.trim());
+			return;
+		}
+		String rest = s.substring(pos);
+		String arg = rest.trim();
+		boolean needsRange = !full.equals("write") && !full.equals("global") && !full.equals("vglobal") && !full.equals("sort");
+		if( given > 0 && needsRange && (r1 < 0 || r2 > vi.lines() || r1 == 0 && !full.equals("read") && !full.equals("put")) ) {
+			fail("E16: Invalid range");
+			return;
+		}
+		if( given > 0 && r2 > vi.lines() ) {
+			fail("E16: Invalid range");
+			return;
+		}
+		dispatch(full, bang, rest, arg, r1, r2, given);
+	}
+
+	private String commandName() {
+		char c = peek();
+		if( c == '>' || c == '<' ) {
+			int st = pos;
+			while( peek() == c ) {
+				pos++;
+			}
+			return s.substring(st, pos);
+		}
+		if( c == '&' || c == '=' || c == '#' || c == '!' || c == '@' || c == '~' ) {
+			pos++;
+			return String.valueOf(c);
+		}
+		int st = pos;
+		while( Character.isLetter(peek()) ) {
+			pos++;
+		}
+		String n = s.substring(st, pos);
+		// :ka marks a line with a, :k a too
+		if( n.length() == 2 && n.charAt(0) == 'k' && resolve(n) == null ) {
+			pos--;
+			return "k";
+		}
+		return n;
+	}
+
+	private String resolve(String name) {
+		if( name.isEmpty() ) {
+			return null;
+		}
+		if( !Character.isLetter(name.charAt(0)) ) {
+			return name;
+		}
+		if( name.equals("x") ) {
+			return "xit";
+		}
+		for(String[] c : COMMANDS) {
+			if( name.length() >= Integer.parseInt(c[1]) && c[0].startsWith(name) ) {
+				return c[0];
+			}
+		}
+		switch( name ) {
+		case "wa":
+			return "wall";
+		case "qa":
+			return "qall";
+		case "xa":
+		case "wqa":
+			return "wqall";
+		default:
+			return null;
+		}
+	}
+
+	private void gotoLine(int r) {
+		int line = Math.max(1, Math.min(r, vi.lines()));
+		vi.jumped();
+		vi.setCursor(line-1, 0);
+		vi.col = vi.firstNonBlank(vi.row);
+		vi.want = vi.col;
+	}
+
+	private void dispatch(String c, boolean bang, String rest, String arg, int r1, int r2, int given) throws IOException {
+		switch( c ) {
+		case "write":
+			write(bang, arg, r1, r2, given);
+			return;
+		case "wq":
+		case "xit":
+			if( c.equals("xit") && vi.isClean() ) {
+				vi.setQuit();
+				return;
+			}
+			if( vi.write(bang) ) {
+				vi.setQuit();
+			}
+			return;
+		case "wall":
+			vi.write(bang);
+			return;
+		case "wqall":
+			if( vi.write(bang) ) {
+				vi.setQuit();
+			}
+			return;
+		case "quit":
+		case "qall":
+			if( !vi.isClean() && !bang ) {
+				fail("E37: No write since last change (add ! to override)");
+			} else {
+				vi.setQuit();
+			}
+			return;
+		case "edit":
+			if( !arg.isEmpty() ) {
+				fail("Only one file can be edited here");
+			} else if( !vi.isClean() && !bang ) {
+				fail("E37: No write since last change (add ! to override)");
+			} else if( vi.reload() ) {
+				vi.msg = "\""+vi.stored.file().getName()+"\" "+vi.lines()+" lines";
+			}
+			return;
+		case "read":
+			read(arg, r2, given);
+			return;
+		case "substitute":
+		case "&":
+			substitute(rest, r1, r2, c.equals("&"));
+			return;
+		case "global":
+		case "vglobal":
+			global(rest, given == 0 ? 1 : r1, given == 0 ? vi.lines() : r2, bang || c.equals("vglobal"));
+			return;
+		case "delete":
+		case "yank": {
+			int[] a = regAndCount(arg, r2);
+			int from = a[1] > 0 ? r2 : r1;
+			int to = a[1] > 0 ? Math.min(vi.lines(), r2+a[1]-1) : r2;
+			Vi.Span sp = new Vi.Span();
+			sp.line = true;
+			sp.r1 = from-1;
+			sp.r2 = to-1;
+			if( c.equals("delete") ) {
+				vi.delete(sp, a[0]);
+			} else {
+				int row = vi.row;
+				vi.apply('y', sp, a[0], 1);
+				vi.row = row;
+				vi.clamp();
+			}
+			return;
+		}
+		case "put": {
+			int reg = arg.isEmpty() ? 0 : arg.charAt(0);
+			Vi.Reg r = vi.reg(reg);
+			if( r == null ) {
+				fail("E353: Nothing in register "+(arg.isEmpty() ? "\"" : arg));
+				return;
+			}
+			String text = r.text;
+			if( bang ) {
+				int at = Math.max(1, r2)-1;
+				vi.insertText(at, 0, text+"\n");
+				vi.setCursor(at, 0);
+			} else if( r2 == 0 ) {
+				vi.insertText(0, 0, text+"\n");
+				vi.setCursor(0, 0);
+			} else {
+				vi.insertText(r2-1, vi.len(r2-1), "\n"+text);
+				vi.setCursor(r2, 0);
+			}
+			vi.col = vi.firstNonBlank(vi.row);
+			return;
+		}
+		case "move":
+		case "t":
+		case "copy":
+			moveOrCopy(c.equals("move"), arg, r1, r2);
+			return;
+		case "join": {
+			int to = r2;
+			if( given < 2 ) {
+				to = r1+1;
+			}
+			if( !arg.isEmpty() && Character.isDigit(arg.charAt(0)) ) {
+				to = r2+Integer.parseInt(arg)-1;
+				r1 = r2;
+			}
+			to = Math.min(to, vi.lines());
+			vi.join(r1-1, to-r1+1, !bang);
+			return;
+		}
+		case ">":
+		case "<":
+		case ">>":
+		case "<<":
+		case ">>>":
+		case "<<<": {
+			int times = c.length();
+			for(int r = r1; r <= r2; r++) {
+				if( vi.len(r-1) > 0 ) {
+					vi.shiftLine(r-1, (c.charAt(0) == '>' ? 1 : -1)*vi.opt.shiftWidth*times);
+				}
+			}
+			vi.setCursor(r2-1, vi.firstNonBlank(r2-1));
+			return;
+		}
+		case "normal": {
+			String keys = rest.startsWith(" ") ? rest.substring(1) : rest;
+			if( given == 0 ) {
+				vi.normalKeys(keys);
+				return;
+			}
+			List<Vi.Mark> ms = new ArrayList<>();
+			for(int r = r1; r <= r2; r++) {
+				ms.add(vi.mark(r-1, 0));
+			}
+			try {
+				for(Vi.Mark m : ms) {
+					if( !m.gone && !vi.quit ) {
+						vi.setCursor(m.row, 0);
+						vi.normalKeys(keys);
+					}
+				}
+			} finally {
+				vi.release(ms);
+			}
+			return;
+		}
+		case "set":
+			set(arg);
+			return;
+		case "nohlsearch":
+		case "syntax":
+		case "filetype":
+		case "redraw":
+			return;
+		case "undo":
+			vi.undoOnce(false);
+			return;
+		case "redo":
+			vi.undoOnce(true);
+			return;
+		case "k":
+		case "mark": {
+			if( arg.isEmpty() || !Character.isLetter(arg.charAt(0)) ) {
+				fail("E471: Argument required");
+				return;
+			}
+			vi.markLine(arg.charAt(0), r2-1);
+			return;
+		}
+		case "file":
+			vi.msg = "\""+vi.stored.file().getName()+"\""+(vi.isClean() ? "" : " [Modified]")+" "+vi.lines()+" lines";
+			return;
+		case "=":
+			vi.msg = String.valueOf(given == 0 ? vi.lines() : r2);
+			return;
+		case "number":
+		case "#":
+		case "print":
+		case "list": {
+			StringBuilder sb = new StringBuilder();
+			for(int r = r1; r <= r2 && sb.length() < 400; r++) {
+				if( sb.length() > 0 ) {
+					sb.append(" | ");
+				}
+				if( c.equals("number") || c.equals("#") ) {
+					sb.append(r).append(' ');
+				}
+				sb.append(vi.line(r-1));
+			}
+			vi.msg = sb.toString();
+			vi.setCursor(r2-1, vi.col);
+			return;
+		}
+		case "registers":
+		case "display": {
+			StringBuilder sb = new StringBuilder();
+			for(char n : "\"0123456789-abcdefghijklmnopqrstuvwxyz".toCharArray()) {
+				Vi.Reg r = vi.reg(n);
+				if( r != null && !r.text.isEmpty() ) {
+					String t = r.text.replace("\n", "^J");
+					sb.append('"').append(n).append("  ").append(t.length() > 30 ? t.substring(0, 30)+"..." : t).append("   ");
+				}
+			}
+			vi.msg = sb.length() == 0 ? "no registers in use" : sb.toString().trim();
+			return;
+		}
+		case "sort":
+			sort(bang, arg, given == 0 ? 1 : r1, given == 0 ? vi.lines() : r2);
+			return;
+		case "!":
+			fail("Shell commands are not supported here");
+			return;
+		default:
+			fail("E492: Not an editor command: "+s.trim());
+			return;
+		}
+	}
+
+	/** a register letter and a count after :d and :y */
+	private int[] regAndCount(String arg, int r2) {
+		int reg = 0;
+		int count = 0;
+		String a = arg.trim();
+		if( !a.isEmpty() && !Character.isDigit(a.charAt(0)) ) {
+			reg = a.charAt(0);
+			a = a.substring(1).trim();
+		}
+		if( !a.isEmpty() && Character.isDigit(a.charAt(0)) ) {
+			try {
+				count = Integer.parseInt(a);
+			} catch( NumberFormatException e ) {
+				count = 0;
+			}
+		}
+		return new int[] {reg, count};
+	}
+
+	// ------------------------------------------------------------------ files
+
+	private FileSource resolveFile(String name) throws IOException {
+		FileSource me = vi.stored.file();
+		if( name.startsWith("/") ) {
+			return me.getFileSourceFactory().createFileSource(name);
+		}
+		FileSource parent = me.getParentFile();
+		if( parent == null ) {
+			return me.getFileSourceFactory().createFileSource("/"+name);
+		}
+		return parent.getChild(name);
+	}
+
+	private void write(boolean bang, String arg, int r1, int r2, int given) {
+		if( arg.isEmpty() ) {
+			vi.write(bang);
+			return;
+		}
+		if( arg.startsWith("!") ) {
+			fail("Shell commands are not supported here");
+			return;
+		}
+		try {
+			FileSource target = resolveFile(arg);
+			boolean exists = target.exists();
+			if( exists && !bang ) {
+				fail("E13: File exists (add ! to override)");
+				return;
+			}
+			String text = given == 0 ? vi.doc.text() : vi.slice(r1-1, 0, r2-1, vi.len(r2-1));
+			Stored other = exists ? Stored.replacing(target) : Stored.read(target);
+			Stored.Outcome o = other.save(text, exists);
+			if( o != Stored.Outcome.SAVED ) {
+				fail("E13: "+arg+" is "+(o == Stored.Outcome.LOCKED ? "locked" : "changed"));
+				return;
+			}
+			vi.msg = "\""+arg+"\" written";
+		} catch( IOException | RuntimeException e ) {
+			fail("E514: Write error: "+e.getMessage());
+		}
+	}
+
+	private void read(String arg, int r2, int given) {
+		if( arg.isEmpty() ) {
+			fail("E32: No file name");
+			return;
+		}
+		if( arg.startsWith("!") ) {
+			fail("Shell commands are not supported here");
+			return;
+		}
+		try {
+			FileSource f = resolveFile(arg);
+			if( !f.exists() ) {
+				fail("E484: Can't open file "+arg);
+				return;
+			}
+			String text = Stored.read(f).text();
+			int at = given == 0 ? vi.row+1 : r2;
+			if( at == 0 ) {
+				vi.insertText(0, 0, text+"\n");
+				vi.setCursor(0, 0);
+			} else {
+				vi.insertText(at-1, vi.len(at-1), "\n"+text);
+				vi.setCursor(at, 0);
+			}
+			vi.col = vi.firstNonBlank(vi.row);
+		} catch( IOException | RuntimeException e ) {
+			fail("E484: Can't read "+arg+": "+e.getMessage());
+		}
+	}
+
+	// ------------------------------------------------------------------ substitute
+
+	private void substitute(String rest, int r1, int r2, boolean again) throws IOException {
+		String pat;
+		String rep;
+		String flags;
+		String tail = "";
+		String body = again ? "" : rest;
+		if( again || body.trim().isEmpty() || Character.isLetterOrDigit(body.trim().charAt(0)) && !body.startsWith(" ") && false ) {
+			if( vi.lastSubPattern == null ) {
+				fail("E35: No previous regular expression");
+				return;
+			}
+			pat = vi.lastSubPattern;
+			rep = vi.lastSubReplace;
+			flags = body.trim();
+			if( flags.startsWith("&") ) {
+				flags = vi.lastSubFlags+flags.substring(1);
+			}
+		} else {
+			String b = body;
+			int i = 0;
+			while( i < b.length() && b.charAt(i) == ' ' ) {
+				i++;
+			}
+			char d = b.charAt(i);
+			if( Character.isLetterOrDigit(d) || d == '\\' || d == '"' || d == '|' ) {
+				fail("E146: Regular expressions can't be delimited by letters");
+				return;
+			}
+			int save = pos;
+			String old = s;
+			s = b;
+			pos = i+1;
+			pat = until(d);
+			rep = until(d);
+			flags = s.substring(Math.min(pos, s.length())).trim();
+			s = old;
+			pos = save;
+			if( pat.isEmpty() ) {
+				pat = vi.lastPatternText;
+			}
+		}
+		int k = 0;
+		while( k < flags.length() && "gciIe&".indexOf(flags.charAt(k)) >= 0 ) {
+			k++;
+		}
+		tail = flags.substring(k).trim();
+		flags = flags.substring(0, k);
+		if( !tail.isEmpty() && Character.isDigit(tail.charAt(0)) ) {
+			try {
+				int n = Integer.parseInt(tail);
+				r1 = r2;
+				r2 = Math.min(vi.lines(), r2+n-1);
+			} catch( NumberFormatException e ) {
+				fail("E488: Trailing characters");
+				return;
+			}
+		}
+		if( pat == null || pat.isEmpty() ) {
+			fail("E35: No previous regular expression");
+			return;
+		}
+		boolean global = flags.indexOf('g') >= 0;
+		boolean confirm = flags.indexOf('c') >= 0;
+		boolean quiet = flags.indexOf('e') >= 0;
+		int cflags = vi.compile(pat) == null ? 0 : vi.compile(pat).flags();
+		if( flags.indexOf('i') >= 0 ) {
+			cflags |= Pattern.CASE_INSENSITIVE;
+		}
+		if( flags.indexOf('I') >= 0 ) {
+			cflags &= ~Pattern.CASE_INSENSITIVE;
+		}
+		Pattern p;
+		try {
+			p = Pattern.compile(Vi.javaPattern(pat), cflags);
+		} catch( PatternSyntaxException e ) {
+			fail("E486: Invalid pattern: "+pat);
+			return;
+		}
+		vi.lastSubPattern = pat;
+		vi.lastSubReplace = rep;
+		vi.lastSubFlags = flags;
+		vi.lastPattern = p;
+		vi.lastPatternText = pat;
+		int subs = 0;
+		int changed = 0;
+		int lastRow = -1;
+		boolean all = false;
+		boolean stop = false;
+		for(int r = r1-1; r <= r2-1 && !stop; r++) {
+			String line = vi.line(r);
+			Matcher m = p.matcher(line);
+			StringBuilder out = new StringBuilder();
+			int at = 0;
+			int here = 0;
+			while( m.find() ) {
+				if( confirm && !all ) {
+					vi.setCursor(r, m.start());
+					int a = vi.ask("replace with "+rep+" (y/n/a/q/l)?");
+					if( a == 'q' || a == 0 ) {
+						stop = true;
+						break;
+					}
+					if( a == 'n' ) {
+						if( !global ) {
+							break;
+						}
+						continue;
+					}
+					if( a == 'a' ) {
+						all = true;
+					}
+					if( a == 'l' ) {
+						stop = true;
+					}
+				}
+				out.append(line, at, m.start()).append(expand(rep, m));
+				at = m.end();
+				here++;
+				if( !global || stop ) {
+					break;
+				}
+				if( m.end() == m.start() && m.end() >= line.length() ) {
+					break;
+				}
+			}
+			if( here > 0 ) {
+				out.append(line.substring(at));
+				String result = out.toString().replace('\r', '\n');
+				vi.change(r, 0, r, line.length(), result);
+				int extra = 0;
+				for(int i = result.indexOf('\n'); i >= 0; i = result.indexOf('\n', i+1)) {
+					extra++;
+				}
+				r += extra;
+				r2 += extra;
+				subs += here;
+				changed++;
+				lastRow = r;
+			}
+		}
+		if( subs == 0 ) {
+			if( !quiet && !stop ) {
+				fail("E486: Pattern not found: "+pat);
+			}
+			return;
+		}
+		vi.setCursor(lastRow, 0);
+		vi.col = vi.firstNonBlank(vi.row);
+		vi.want = vi.col;
+		vi.msg = subs+(subs == 1 ? " substitution" : " substitutions")+" on "+changed+(changed == 1 ? " line" : " lines");
+	}
+
+	/** what a match is replaced with: & is the match, \1 to \9 the groups, \n \r a line break, \t a tab, and the case changes u U l L e E after a backslash */
+	static String expand(String rep, Matcher m) {
+		StringBuilder sb = new StringBuilder();
+		char once = 0;
+		char mode = 0;
+		for(int i = 0; i < rep.length(); i++) {
+			char c = rep.charAt(i);
+			String piece = null;
+			if( c == '&' ) {
+				piece = m.group();
+			} else if( c == '\\' && i+1 < rep.length() ) {
+				char n = rep.charAt(++i);
+				if( n >= '0' && n <= '9' ) {
+					int g = n-'0';
+					piece = g <= m.groupCount() && m.group(g) != null ? m.group(g) : "";
+				} else if( n == 'n' || n == 'r' ) {
+					piece = "\n";
+				} else if( n == 't' ) {
+					piece = "\t";
+				} else if( n == 'u' || n == 'l' ) {
+					once = n;
+					continue;
+				} else if( n == 'U' || n == 'L' ) {
+					mode = n;
+					continue;
+				} else if( n == 'e' || n == 'E' ) {
+					mode = 0;
+					continue;
+				} else {
+					piece = String.valueOf(n);
+				}
+			} else {
+				piece = String.valueOf(c);
+			}
+			if( mode == 'U' ) {
+				piece = piece.toUpperCase();
+			} else if( mode == 'L' ) {
+				piece = piece.toLowerCase();
+			}
+			if( once != 0 && !piece.isEmpty() ) {
+				piece = (once == 'u' ? piece.substring(0, 1).toUpperCase() : piece.substring(0, 1).toLowerCase())+piece.substring(1);
+				once = 0;
+			}
+			sb.append(piece);
+		}
+		return sb.toString();
+	}
+
+	// ------------------------------------------------------------------ global
+
+	private void global(String rest, int r1, int r2, boolean invert) throws IOException {
+		String b = rest.trim();
+		if( b.isEmpty() ) {
+			fail("E35: No previous regular expression");
+			return;
+		}
+		char d = b.charAt(0);
+		if( Character.isLetterOrDigit(d) || d == '\\' || d == '"' || d == '|' ) {
+			fail("E146: Regular expressions can't be delimited by letters");
+			return;
+		}
+		String old = s;
+		int save = pos;
+		s = b;
+		pos = 1;
+		String pat = until(d);
+		String cmd = s.substring(Math.min(pos, s.length())).trim();
+		s = old;
+		pos = save;
+		if( pat.isEmpty() ) {
+			pat = vi.lastPatternText;
+		}
+		if( !vi.setPattern(pat) ) {
+			return;
+		}
+		if( cmd.isEmpty() ) {
+			cmd = "p";
+		}
+		Pattern p = vi.lastPattern;
+		List<Vi.Mark> ms = new ArrayList<>();
+		for(int r = r1-1; r <= r2-1; r++) {
+			if( p.matcher(vi.line(r)).find() != invert ) {
+				ms.add(vi.mark(r, 0));
+			}
+		}
+		if( ms.isEmpty() ) {
+			vi.release(ms);
+			fail((invert ? "E538: Pattern found in every line: " : "E486: Pattern not found: ")+pat);
+			return;
+		}
+		String keepLast = lastCommand;
+		try {
+			for(Vi.Mark m : ms) {
+				if( m.gone || vi.quit ) {
+					continue;
+				}
+				vi.setCursor(m.row, 0);
+				String saved = s;
+				int sp = pos;
+				exec(cmd);
+				s = saved;
+				pos = sp;
+			}
+		} finally {
+			vi.release(ms);
+			lastCommand = keepLast;
+		}
+	}
+
+	// ------------------------------------------------------------------ move, copy, sort, set
+
+	private void moveOrCopy(boolean move, String arg, int r1, int r2) {
+		String old = s;
+		int save = pos;
+		s = arg;
+		pos = 0;
+		bad = false;
+		Integer dest = address();
+		s = old;
+		pos = save;
+		if( bad ) {
+			return;
+		}
+		if( dest == null || dest < 0 || dest > vi.lines() ) {
+			fail("E16: Invalid range");
+			return;
+		}
+		int n = r2-r1+1;
+		if( move && dest >= r1 && dest < r2 ) {
+			fail("E134: Cannot move a range of lines into itself");
+			return;
+		}
+		String block = vi.slice(r1-1, 0, r2-1, vi.len(r2-1));
+		if( move && (dest == r2 || dest == r1-1) ) {
+			vi.setCursor(r2-1, 0);
+			return;
+		}
+		if( dest == 0 ) {
+			vi.insertText(0, 0, block+"\n");
+		} else {
+			vi.insertText(dest-1, vi.len(dest-1), "\n"+block);
+		}
+		int landed = dest;
+		if( move ) {
+			int start = dest < r1 ? r1+n : r1;
+			Vi.Span sp = new Vi.Span();
+			sp.line = true;
+			sp.r1 = start-1;
+			sp.r2 = start-1+n-1;
+			int row = vi.row;
+			vi.delete(sp, '_');
+			vi.row = row;
+			landed = dest < r1 ? dest+n : dest;
+		} else {
+			landed = dest+n;
+		}
+		vi.setCursor(landed-1, 0);
+		vi.col = vi.firstNonBlank(vi.row);
+		vi.want = vi.col;
+	}
+
+	private void sort(boolean reverse, String arg, int r1, int r2) {
+		boolean numeric = arg.indexOf('n') >= 0;
+		boolean fold = arg.indexOf('i') >= 0;
+		boolean unique = arg.indexOf('u') >= 0;
+		List<String> lines = new ArrayList<>();
+		for(int r = r1-1; r <= r2-1; r++) {
+			lines.add(vi.line(r));
+		}
+		Pattern num = Pattern.compile("-?\\d+");
+		java.util.Comparator<String> cmp = (a, b)->{
+			if( numeric ) {
+				Matcher x = num.matcher(a);
+				Matcher y = num.matcher(b);
+				boolean hx = x.find();
+				boolean hy = y.find();
+				if( hx && hy ) {
+					return Long.compare(Long.parseLong(x.group()), Long.parseLong(y.group()));
+				}
+				return hx == hy ? 0 : hx ? 1 : -1;
+			}
+			return fold ? a.compareToIgnoreCase(b) : a.compareTo(b);
+		};
+		Collections.sort(lines, reverse ? cmp.reversed() : cmp);
+		if( unique ) {
+			List<String> u = new ArrayList<>();
+			for(String l : lines) {
+				if( u.isEmpty() || cmp.compare(u.get(u.size()-1), l) != 0 ) {
+					u.add(l);
+				}
+			}
+			lines = u;
+		}
+		vi.change(r1-1, 0, r2-1, vi.len(r2-1), String.join("\n", lines));
+		vi.setCursor(r1-1, 0);
+	}
+
+	private void set(String arg) {
+		if( arg.isEmpty() ) {
+			vi.msg = "ts="+vi.opt.tabStop+" sw="+vi.opt.shiftWidth+(vi.opt.autoIndent ? " ai" : " noai")+(vi.opt.expandTab ? " et" : " noet")
+				+(vi.opt.ignoreCase ? " ic" : " noic")+(vi.opt.smartCase ? " scs" : " noscs")+(vi.opt.wrapScan ? " ws" : " nows")+(vi.opt.number ? " nu" : " nonu");
+			return;
+		}
+		for(String item : arg.split("\\s+")) {
+			String name = item;
+			String val = null;
+			int eq = item.indexOf('=');
+			if( eq > 0 ) {
+				name = item.substring(0, eq);
+				val = item.substring(eq+1);
+			}
+			boolean on = true;
+			boolean toggle = false;
+			if( name.endsWith("!") ) {
+				toggle = true;
+				name = name.substring(0, name.length()-1);
+			} else if( name.endsWith("?") ) {
+				vi.msg = name.substring(0, name.length()-1)+"="+show(name.substring(0, name.length()-1));
+				continue;
+			} else if( name.startsWith("no") && !name.equals("number") && !name.equals("nu") ) {
+				on = false;
+				name = name.substring(2);
+			} else if( name.startsWith("inv") ) {
+				toggle = true;
+				name = name.substring(3);
+			}
+			if( !option(name, on, toggle, val) ) {
+				fail("E518: Unknown option: "+item);
+				return;
+			}
+		}
+	}
+
+	private String show(String name) {
+		switch( name ) {
+		case "ts":
+		case "tabstop":
+			return String.valueOf(vi.opt.tabStop);
+		case "sw":
+		case "shiftwidth":
+			return String.valueOf(vi.opt.shiftWidth);
+		default:
+			return "";
+		}
+	}
+
+	private boolean option(String name, boolean on, boolean toggle, String val) {
+		Vi.Options o = vi.opt;
+		switch( name ) {
+		case "ic":
+		case "ignorecase":
+			o.ignoreCase = toggle ? !o.ignoreCase : on;
+			return true;
+		case "scs":
+		case "smartcase":
+			o.smartCase = toggle ? !o.smartCase : on;
+			return true;
+		case "ws":
+		case "wrapscan":
+			o.wrapScan = toggle ? !o.wrapScan : on;
+			return true;
+		case "nu":
+		case "number":
+			o.number = toggle ? !o.number : on;
+			return true;
+		case "ai":
+		case "autoindent":
+			o.autoIndent = toggle ? !o.autoIndent : on;
+			return true;
+		case "et":
+		case "expandtab":
+			o.expandTab = toggle ? !o.expandTab : on;
+			return true;
+		case "hls":
+		case "hlsearch":
+			o.hlSearch = toggle ? !o.hlSearch : on;
+			return true;
+		case "ts":
+		case "tabstop":
+		case "sw":
+		case "shiftwidth": {
+			if( val == null ) {
+				vi.msg = name+"="+show(name);
+				return true;
+			}
+			try {
+				int n = Integer.parseInt(val);
+				if( n < 1 || n > 64 ) {
+					fail("E474: Invalid argument: "+name+"="+val);
+					return true;
+				}
+				if( name.startsWith("t") ) {
+					o.tabStop = n;
+				} else {
+					o.shiftWidth = n;
+				}
+			} catch( NumberFormatException e ) {
+				fail("E521: Number required after =: "+name+"="+val);
+			}
+			return true;
+		}
+		default:
+			return false;
+		}
+	}
+}
