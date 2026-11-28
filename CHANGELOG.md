@@ -1,9 +1,16 @@
 # Changelog
 
+## 2026-11-28: insert keys, formatting, filters
+
+- Insert mode: `Ctrl-A` (insert what was last inserted), `Ctrl-@` (the same, then leave), `Ctrl-Y` and `Ctrl-E` (the character above or below), `Ctrl-O` (one normal command), `Ctrl-N` and `Ctrl-P` (complete the word from the words in the text).
+- Operators: `gq` and `gw` (format to `textwidth`, or 79), `=` (indent as the line before, one more after a `{`), `!` (filter through a command), `g?` (rot13); the option `tildeop` makes `~` an operator.
+- `:!cmd`, `:range!cmd` (filter), `:r !cmd`, `:w !cmd`: the command runs on the machine fsh runs on, with `/bin/sh -c` (`cmd /c` on Windows), and is stopped after 30 seconds.
+- The registers `":` (the last ex command) and `"/` (the last search pattern).
+
 ## 2026-11-28: options and patterns
 
 - Options: `wrap` (on by default: a long line goes on in the next screen line), `list`, `hlsearch` (matches underlined, `:noh` clears), `incsearch`, `smartindent`, `relativenumber` (with `number` the cursor's line shows its own number), `textwidth` and `scrolloff`.
-- Patterns: `\\{n,m}`, `\\{-n,m}`, `\\v`, `\\%(`, `\\zs`, `\\ze`, `\\@=`, `\\@!`, `\\@<=`, `\\@<!`, `\\c`, `\\C`.
+- Patterns: `\{n,m}`, `\{-n,m}`, `\v`, `\%(`, `\zs`, `\ze`, `\@=`, `\@!`, `\@<=`, `\@<!`, `\c`, `\C`.
 - Keys that ended while in visual mode leave the mode alone (so a screen can be drawn from a script).
 
 ## 2026-11-28: jumps, change marks, z and g commands

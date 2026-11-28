@@ -43,6 +43,8 @@ public class Keys {
 	public static final int PAGE_UP = 0x10007;
 	public static final int PAGE_DOWN = 0x10008;
 	public static final int DELETE = 0x10009;
+	/** Ctrl-@ or Ctrl-Space (the key 0 is no key) */
+	public static final int NUL = 0x10100;
 
 	private static final String[] NAMES = {"Up", "Down", "Left", "Right", "Home", "End", "PageUp", "PageDown", "Del"};
 
@@ -96,6 +98,10 @@ public class Keys {
 			return ' ';
 		case "lt":
 			return '<';
+		case "nul":
+		case "c-@":
+		case "c-space":
+			return NUL;
 		default:
 			break;
 		}

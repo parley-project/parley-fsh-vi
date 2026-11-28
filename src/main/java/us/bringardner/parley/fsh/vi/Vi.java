@@ -133,6 +133,8 @@ public class Vi {
 		/** a new line after one that ends in { is indented more, and a } starts less (with autoindent) */
 		public boolean smartIndent;
 		public boolean relativeNumber;
+		/** ~ is an operator that takes a motion */
+		public boolean tildeOp;
 		/** a line being typed is broken at a blank when it is wider than this (0: it is not) */
 		public int textWidth;
 		/** the lines to keep in view above and below the cursor */
@@ -639,6 +641,12 @@ public class Vi {
 		}
 		if( name == '%' ) {
 			return new Reg(stored.file().getName(), false);
+		}
+		if( name == '/' ) {
+			return new Reg(lastPatternText, false);
+		}
+		if( name == ':' ) {
+			return new Reg(ex.lastCommand(), false);
 		}
 		return regs.get(Character.toLowerCase((char)name));
 	}
@@ -1737,6 +1745,84 @@ public class Vi {
 		apply(op, s, reg, 1);
 	}
 
+	private static char rot13(char c) {
+		if( c >= 'a' && c <= 'z' ) {
+			return (char)('a'+(c-'a'+13)%26);
+		}
+		if( c >= 'A' && c <= 'Z' ) {
+			return (char)('A'+(c-'A'+13)%26);
+		}
+		return c;
+	}
+
+	/**
+	 * Format lines: the words of each paragraph (lines up to a blank one) go in lines as long as textwidth
+	 * (79 if it is not set), the first line's indent on the first line and the second line's on the rest.
+	 * @return the last line of the result
+	 */
+	int format(int r1, int r2) {
+		int width = opt.textWidth > 0 ? opt.textWidth : 79;
+		List<String> out = new ArrayList<>();
+		int r = r1;
+		while( r <= r2 ) {
+			if( line(r).trim().isEmpty() ) {
+				out.add("");
+				r++;
+				continue;
+			}
+			int s = r;
+			while( r <= r2 && !line(r).trim().isEmpty() ) {
+				r++;
+			}
+			String indent = indentOf(s);
+			String indent2 = r-s > 1 ? indentOf(s+1) : indent;
+			StringBuilder text = new StringBuilder();
+			for(int i = s; i < r; i++) {
+				text.append(' ').append(line(i));
+			}
+			String cur = indent;
+			boolean empty = true;
+			for(String w : text.toString().trim().split("\\s+")) {
+				if( empty ) {
+					cur += w;
+					empty = false;
+				} else if( displayCol(cur+" "+w, cur.length()+1+w.length()) <= width ) {
+					cur += " "+w;
+				} else {
+					out.add(cur);
+					cur = indent2+w;
+				}
+			}
+			out.add(cur);
+		}
+		change(r1, 0, r2, len(r2), String.join("\n", out));
+		return r1+out.size()-1;
+	}
+
+	/** Indent lines as the line before them is, one more after a { and one less if they start with } */
+	void reindent(int r1, int r2) {
+		for(int r = r1; r <= r2; r++) {
+			if( line(r).trim().isEmpty() ) {
+				continue;
+			}
+			int p = r-1;
+			while( p >= 0 && line(p).trim().isEmpty() ) {
+				p--;
+			}
+			int w = p < 0 ? 0 : indentWidth(p);
+			if( p >= 0 && line(p).trim().endsWith("{") ) {
+				w += opt.shiftWidth;
+			}
+			if( line(r).trim().startsWith("}") ) {
+				w -= opt.shiftWidth;
+			}
+			String ind = indentString(w);
+			if( !ind.equals(indentOf(r)) ) {
+				change(r, 0, r, indentOf(r).length(), ind);
+			}
+		}
+	}
+
 	private Span doubled(int n) {
 		return lines(row, Math.min(lastLine(), row+Math.max(1, n)-1));
 	}
@@ -1797,6 +1883,34 @@ public class Vi {
 			}
 			break;
 		}
+		case 'q':
+		case 'w': {
+			Mark keep = op == 'w' ? mark(row, col) : null;
+			int end = format(r1, r2);
+			if( keep != null ) {
+				setCursor(Math.min(keep.row, lastLine()), keep.col);
+				forget(keep);
+			} else {
+				setCursor(end, firstNonBlank(end));
+			}
+			break;
+		}
+		case '=':
+			reindent(r1, r2);
+			setCursor(r1, firstNonBlank(r1));
+			break;
+		case '!': {
+			String range = r1 == r2 ? "." : r1 == row ? ".,.+"+(r2-r1) : (r1+1)+","+(r2+1);
+			if( r1 != row ) {
+				setCursor(r1, 0);
+			}
+			String cmd = readLine(':', range+"!");
+			if( cmd != null ) {
+				ex.run(cmd);
+			}
+			break;
+		}
+		case '?':
 		case '~':
 		case 'u':
 		case 'U': {
@@ -1806,7 +1920,7 @@ public class Vi {
 			StringBuilder sb = new StringBuilder(t.length());
 			for(int i = 0; i < t.length(); i++) {
 				char c = t.charAt(i);
-				sb.append(op == '~' ? (Character.isUpperCase(c) ? Character.toLowerCase(c) : Character.toUpperCase(c))
+				sb.append(op == '?' ? rot13(c) : op == '~' ? (Character.isUpperCase(c) ? Character.toLowerCase(c) : Character.toUpperCase(c))
 						: op == 'u' ? Character.toLowerCase(c) : Character.toUpperCase(c));
 			}
 			if( !sb.toString().equals(t) ) {
@@ -2248,6 +2362,39 @@ public class Vi {
 		row++;
 	}
 
+	/** the words of the text that begin with a prefix and are not the prefix, nearest first (after the cursor, or before it, round the ends) */
+	private List<String> completions(String prefix, int start, boolean forward) {
+		java.util.LinkedHashSet<String> out = new java.util.LinkedHashSet<>();
+		int n = lines();
+		for(int i = 0; i <= n; i++) {
+			int r = forward ? (row+i)%n : ((row-i)%n+n)%n;
+			String l = line(r);
+			List<String> words = new ArrayList<>();
+			int p = 0;
+			while( p < l.length() ) {
+				if( cls(l.charAt(p), false) != 1 ) {
+					p++;
+					continue;
+				}
+				int e = p;
+				while( e < l.length() && cls(l.charAt(e), false) == 1 ) {
+					e++;
+				}
+				boolean here = r == row && p == start;
+				boolean side = i == 0 ? (forward ? p >= col : e <= start) : i == n ? (forward ? p < start : p >= col) : true;
+				if( !here && side && e-p > prefix.length() && l.startsWith(prefix, p) ) {
+					words.add(l.substring(p, e));
+				}
+				p = e;
+			}
+			if( !forward ) {
+				java.util.Collections.reverse(words);
+			}
+			out.addAll(words);
+		}
+		return new ArrayList<>(out);
+	}
+
 	private void typeChar(char c, StringBuilder typed) {
 		if( c == '\n' ) {
 			String ind = newIndent(row, col);
@@ -2287,12 +2434,94 @@ public class Vi {
 		int startRow = row;
 		int startCol = col;
 		try {
+			boolean completing = false;
+			List<String> found = null;
+			int foundAt = -1;
+			int wordStart = 0;
+			String prefix = "";
+			int firstKey = 0;
 			for(;;) {
 				int k = key();
+				boolean wasCompleting = completing;
+				completing = false;
 				if( k == Keys.ESC || k == 3 ) {
 					break;
 				}
-				if( k == Keys.CR || k == 10 ) {
+				if( k == Keys.NUL ) {
+					String t = lastInserted;
+					for(int i = 0; i < t.length(); i++) {
+						typeChar(t.charAt(i), typed);
+					}
+					break;
+				}
+				if( k == 1 ) {
+					String t = lastInserted;
+					for(int i = 0; i < t.length(); i++) {
+						typeChar(t.charAt(i), typed);
+					}
+				} else if( k == 25 || k == 5 ) {
+					int other = k == 25 ? row-1 : row+1;
+					if( other >= 0 && other <= lastLine() ) {
+						String ol = line(other);
+						int at = block.indexAt(ol, displayCol(line(row), col));
+						if( at < ol.length() ) {
+							typeChar(ol.charAt(at), typed);
+						}
+					}
+				} else if( k == 15 ) {
+					boolean atEnd = len(row) > 0 && col >= len(row);
+					List<Integer> outer = rec;
+					Mode inner = mode;
+					mode = Mode.NORMAL;
+					if( atEnd ) {
+						col = len(row)-1;
+					}
+					int r0 = row;
+					int c0 = col;
+					try {
+						normalCommand();
+					} finally {
+						rec = outer;
+						noDot = true;
+						if( mode == Mode.NORMAL ) {
+							if( want == Integer.MAX_VALUE || atEnd && row == r0 && col == c0 ) {
+								col = len(row);
+							} else if( col < len(row) || len(row) == 0 ) {
+								col = Math.min(col, len(row));
+							}
+							mode = inner;
+						}
+					}
+					repeatable = false;
+				} else if( k == 14 || k == 16 ) {
+					if( !wasCompleting ) {
+						String l = line(row);
+						wordStart = col;
+						while( wordStart > 0 && cls(l.charAt(wordStart-1), false) == 1 ) {
+							wordStart--;
+						}
+						prefix = l.substring(wordStart, col);
+						found = prefix.isEmpty() ? new ArrayList<>() : completions(prefix, wordStart, k == 14);
+						foundAt = -1;
+						firstKey = k;
+					}
+					if( found != null && !found.isEmpty() ) {
+						foundAt = foundAt+(k == firstKey ? 1 : -1);
+						int size = found.size()+1;
+						foundAt = ((foundAt+1)%size+size)%size-1;
+						String word = foundAt < 0 ? prefix : found.get(foundAt);
+						int old = col-wordStart;
+						change(row, wordStart, row, col, word);
+						col = wordStart+word.length();
+						if( typed.length() >= old ) {
+							typed.setLength(typed.length()-old);
+							typed.append(word);
+						} else {
+							repeatable = false;
+						}
+						completing = true;
+					}
+				} else if( k == Keys.CR || k == 10 ) {
 					typeChar('\n', typed);
 				} else if( k == Keys.BS || k == 8 ) {
 					if( m == Mode.REPLACE && !replaced.isEmpty() ) {
@@ -2756,6 +2985,8 @@ public class Vi {
 		case 'y':
 		case '<':
 		case '>':
+		case '=':
+		case '!':
 			operator((char)k, false, reg, count, has);
 			return;
 		case 'J':
@@ -2818,6 +3049,10 @@ public class Vi {
 			return;
 		}
 		case '~': {
+			if( opt.tildeOp ) {
+				operator('~', false, reg, count, has);
+				return;
+			}
 			if( len(row) == 0 ) {
 				return;
 			}
@@ -2996,6 +3231,9 @@ public class Vi {
 			case '~':
 			case 'u':
 			case 'U':
+			case 'q':
+			case 'w':
+			case '?':
 				operator((char)sub, true, reg, count, has);
 				return;
 			case 'J':
@@ -3249,6 +3487,20 @@ public class Vi {
 			apply((char)k, lines(s.r1, s.r2), reg, n);
 			return;
 		}
+		case '=': {
+			Span s = visualSpan();
+			leaveVisual();
+			apply('=', lines(s.r1, s.r2), reg, 1);
+			return;
+		}
+		case '!': {
+			leaveVisual();
+			String cmd = readLine(':', "'<,'>!");
+			if( cmd != null ) {
+				ex.run(cmd);
+			}
+			return;
+		}
 		case '~':
 		case 'u':
 		case 'U': {
@@ -3319,10 +3571,10 @@ public class Vi {
 		}
 		case 'g': {
 			int sub = key();
-			if( sub == 'u' || sub == 'U' || sub == '~' ) {
+			if( sub == 'u' || sub == 'U' || sub == '~' || sub == '?' || sub == 'q' || sub == 'w' ) {
 				Span s = visualSpan();
 				leaveVisual();
-				apply(sub == '~' ? '~' : (char)sub, s, reg, 1);
+				apply((char)sub, s, reg, 1);
 			} else if( sub == 'J' ) {
 				Span s = visualSpan();
 				leaveVisual();

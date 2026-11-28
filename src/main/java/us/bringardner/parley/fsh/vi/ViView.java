@@ -58,7 +58,7 @@ public class ViView implements Vi.Source {
 		case Character: {
 			char c = k.getCharacter();
 			if( k.isCtrlDown() ) {
-				return Character.toUpperCase(c) & 0x1f;
+				return c == ' ' || c == '@' ? Keys.NUL : Character.toUpperCase(c) & 0x1f;
 			}
 			return k.isAltDown() ? 0 : c;
 		}

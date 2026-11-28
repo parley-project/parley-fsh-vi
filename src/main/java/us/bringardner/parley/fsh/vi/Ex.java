@@ -57,6 +57,11 @@ class Ex {
 	}
 
 	/** do the command last typed again (@:) */
+	/** the last ex command that was run, for the : register */
+	String lastCommand() {
+		return lastCommand == null ? "" : lastCommand;
+	}
+
 	void repeat() throws IOException {
 		if( lastCommand != null ) {
 			exec(lastCommand);
@@ -538,7 +543,7 @@ class Ex {
 			sort(bang, arg, given == 0 ? 1 : r1, given == 0 ? vi.lines() : r2);
 			return;
 		case "!":
-			fail("Shell commands are not supported here");
+			shell(arg, given, r1, r2);
 			return;
 		default:
 			fail("E492: Not an editor command: "+s.trim());
@@ -585,7 +590,12 @@ class Ex {
 			return;
 		}
 		if( arg.startsWith("!") ) {
-			fail("Shell commands are not supported here");
+			String text = given == 0 ? vi.doc.text() : vi.slice(r1-1, 0, r2-1, vi.len(r2-1));
+			try {
+				showOutput(Shell.run(arg.substring(1).trim(), text+"\n", 30));
+			} catch( IOException x ) {
+				fail("E282: "+x.getMessage());
+			}
 			return;
 		}
 		try {
@@ -608,13 +618,71 @@ class Ex {
 		}
 	}
 
+	/** what a command wrote, as the message (the lines one after the other) */
+	private void showOutput(Shell.Result res) {
+		String out = res.output.trim().replace("\n", " | ");
+		vi.msg = (out.isEmpty() ? "" : out)+(res.status == 0 ? "" : (out.isEmpty() ? "" : "  ")+"shell returned "+res.status);
+		if( vi.msg.isEmpty() ) {
+			vi.msg = "done";
+		}
+	}
+
+	/** :!cmd runs a command; with a range, the lines go through it and are replaced by what it writes */
+	private void shell(String arg, int given, int r1, int r2) {
+		if( arg.isEmpty() ) {
+			fail("E471: Argument required");
+			return;
+		}
+		try {
+			if( given == 0 ) {
+				showOutput(Shell.run(arg, null, 30));
+				return;
+			}
+			String in = vi.slice(r1-1, 0, r2-1, vi.len(r2-1))+"\n";
+			Shell.Result res = Shell.run(arg, in, 30);
+			String out = res.output.endsWith("\n") ? res.output.substring(0, res.output.length()-1) : res.output;
+			if( res.output.isEmpty() ) {
+				vi.delete(lineSpan(r1-1, r2-1), 0);
+			} else {
+				vi.change(r1-1, 0, r2-1, vi.len(r2-1), out);
+				vi.setCursor(r1-1, 0);
+			}
+			int count = r2-r1+1;
+			vi.msg = count+" lines filtered"+(res.status == 0 ? "" : ", shell returned "+res.status);
+		} catch( IOException x ) {
+			fail("E282: "+x.getMessage());
+		}
+	}
+
+	private Vi.Span lineSpan(int r1, int r2) {
+		Vi.Span sp = new Vi.Span();
+		sp.line = true;
+		sp.r1 = r1;
+		sp.r2 = r2;
+		return sp;
+	}
+
 	private void read(String arg, int r2, int given) {
 		if( arg.isEmpty() ) {
 			fail("E32: No file name");
 			return;
 		}
 		if( arg.startsWith("!") ) {
-			fail("Shell commands are not supported here");
+			try {
+				Shell.Result res = Shell.run(arg.substring(1).trim(), null, 30);
+				String out = res.output.endsWith("\n") ? res.output.substring(0, res.output.length()-1) : res.output;
+				int at = given == 0 ? vi.row+1 : r2;
+				if( at == 0 ) {
+					vi.insertText(0, 0, out+"\n");
+					vi.setCursor(0, 0);
+				} else {
+					vi.insertText(at-1, vi.len(at-1), "\n"+out);
+					vi.setCursor(at, 0);
+				}
+				vi.col = vi.firstNonBlank(vi.row);
+			} catch( IOException x ) {
+				fail("E282: "+x.getMessage());
+			}
 			return;
 		}
 		try {
@@ -1077,6 +1145,10 @@ class Ex {
 			return true;
 		case "wrap":
 			o.wrap = toggle ? !o.wrap : on;
+			return true;
+		case "top":
+		case "tildeop":
+			o.tildeOp = toggle ? !o.tildeOp : on;
 			return true;
 		case "list":
 			o.list = toggle ? !o.list : on;

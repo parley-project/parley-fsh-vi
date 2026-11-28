@@ -22,13 +22,13 @@ Install `parley-fsh-scribe` first (`mvn install` there), then `mvn package` here
 
 1. Modes: normal, insert, replace (`R`), visual (`v`, `V`) and the `:` command line.
 2. Motions with counts: `h j k l w W b B e E ge 0 ^ $ f F t T ; , % { } ( ) H M L G gg`, `/ ? n N * #`, marks `` ma 'a `a ``.
-3. Operators: `d c y > < g~ gu gU`, doubled for lines, with motions and text objects (`iw aw i" a" i( a( i{ a{ i[ a[ i< a< ip ap`).
-4. Other editing: `x X D C s S r ~ J gJ p P . u Ctrl-R Ctrl-A Ctrl-X`, `i a I A o O`.
-5. Registers: `""`, `"0`, `"1`-`"9`, `"-`, `"a`-`"z` (`"A` appends), `"_`; macros `q` and `@`.
-6. Ex commands: `:w :wq :x :q :q! :e! :r :s :& :g :v :d :y :pu :m :t :co :j :> :< :normal :set :noh :u :red :k :f := :nu :p :reg :sort`, with ranges (`%`, `.`, `$`, numbers, `'a`, `/pat/`, `+n`, `;`).
+3. Operators: `d c y > < = ! g~ gu gU g? gq gw`, doubled for lines, with motions and text objects (`iw aw i" a" i( a( i{ a{ i[ a[ i< a< ip ap`).
+4. Other editing: `x X D C s S r ~ J gJ p P . u Ctrl-R Ctrl-A Ctrl-X`, `i a I A o O gi`. Insert mode: `Ctrl-W Ctrl-U Ctrl-T Ctrl-D Ctrl-V Ctrl-R Ctrl-A Ctrl-@ Ctrl-Y Ctrl-E Ctrl-O Ctrl-N Ctrl-P`.
+5. Registers: `""`, `"/`, `":`, `"0`, `"1`-`"9`, `"-`, `"a`-`"z` (`"A` appends), `"_`; macros `q` and `@`.
+6. Ex commands: `:w :wq :x :q :q! :e! :r :! :s :& :g :v :d :y :pu :m :t :co :j :> :< :normal :set :noh :u :red :k :f := :nu :p :reg :sort`, with ranges (`%`, `.`, `$`, numbers, `'a`, `/pat/`, `+n`, `;`).
 7. `:s` flags `g c i I e &`, with `& \1`-`\9 \n \r \t \u \U \l \L \e \E` in the replacement. `:g` is one undo.
 8. Options (`:set`): `ai et ic scs ws nu rnu sw ts tw so wrap list hls is si`.
-9. Patterns: `\\{n,m}` `\\{-n,m}` `\\v` `\\%(` `\\zs` `\\ze` `\\@=` `\\@!` `\\@<=` `\\@<!` `\\c` `\\C`; `hls` draws the matches, `is` shows where a search being typed goes.
+9. Patterns: `\{n,m}` `\{-n,m}` `\v` `\%(` `\zs` `\ze` `\@=` `\@!` `\@<=` `\@<!` `\c` `\C`; `hls` draws the matches, `is` shows where a search being typed goes.
 10. `.` repeats a change made on a selection, on the same amount of text from the cursor.
 11. Visual block (`Ctrl-V`): `d x D y p P c C I A r u U ~ o O $`, put back as a rectangle with short lines padded; columns are screen columns, so tabs line up. `>` `<` `J` work on the whole lines of the block.
 12. `ZZ` and `ZQ`. A failed save keeps a copy of the text, and says where.

@@ -29,6 +29,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -472,6 +473,74 @@ public class ViTest {
 		assertTrue(vi.options().smartIndent);
 		vi.feed(":set tw=x<CR>");
 		assertTrue(vi.message().startsWith("E521"), vi.message());
+	}
+
+	@Test
+	public void insertModeKeys() throws IOException {
+		check(new String[][] {
+			{"", "ihello<Esc>o<C-a><Esc>", "hello\nhello"},
+			{"", "ihi<Esc>o<C-@>", "hi\nhi"},
+			{"abc", "o<C-y><C-y><Esc>", "abc\nab"},
+			{"a\nxyz", "A<C-e><Esc>", "ay\nxyz"},
+			{"abc", "A<C-o>0X<Esc>", "Xabc"},
+			{"abc", "i<C-o>$X<Esc>", "abcX"},
+			{"abc", "i<C-o>xZ<Esc>", "Zbc"},
+			{"foobar", "ofoo<C-n><Esc>", "foobar\nfoobar"},
+			{"foobar\nfoobaz", "Gofoo<C-n><C-n><Esc>", "foobar\nfoobaz\nfoobaz"},
+			{"foobar", "ofoo<C-n><C-n><Esc>", "foobar\nfoo"},
+			{"alpha\nalps", "Goal<C-p><Esc>", "alpha\nalps\nalps"},
+			{"alpha\nalps", "Goal<C-p><C-p><Esc>", "alpha\nalps\nalpha"},
+		});
+	}
+
+	@Test
+	public void formattingAndIndenting() throws IOException {
+		check(new String[][] {
+			{"aaa bbb ccc ddd", ":set tw=7<CR>gqq", "aaa bbb\nccc ddd"},
+			{"a b\nc d\n\ne", "gqip", "a b c d\n\ne"},
+			{"aaa bbb ccc ddd\nx", ":set tw=7<CR>wgwwx", "aaa bb\nccc ddd\nx"},
+			{"  aaa bbb ccc", ":set tw=9<CR>gqq", "  aaa bbb\n  ccc"},
+			{"{\na\n  b\n}", ":set sw=2 et<CR>=G", "{\n  a\n  b\n}"},
+			{"abc", "g??", "nop"},
+			{"abc def", ":set top<CR>~w", "ABC def"},
+		});
+	}
+
+	@Test
+	public void shellCommands() throws IOException {
+		Assumptions.assumeFalse(System.getProperty("os.name", "").toLowerCase().startsWith("windows"));
+		check(new String[][] {
+			{"abc", "!!tr a-z A-Z<CR>", "ABC"},
+			{"c\nb\na", ":%!sort<CR>", "a\nb\nc"},
+			{"c\nb\na", "!Gsort<CR>", "a\nb\nc"},
+			{"a\nb", ":r !echo hi<CR>", "a\nhi\nb"},
+			{"b\na\nz", "Vj:!sort<CR>", "a\nb\nz"},
+			{"b\na\nz", ":1,2!sort<CR>u", "b\na\nz"},
+		});
+		Vi vi = open("a\n");
+		vi.feed(":!echo out<CR>");
+		assertEquals("out", vi.message());
+		vi.feed(":w !cat<CR>");
+		assertEquals("a", vi.message());
+		vi.feed(":!exit 3<CR>");
+		assertTrue(vi.message().contains("shell returned 3"), vi.message());
+	}
+
+	@Test
+	public void theColonAndSlashRegisters() throws IOException {
+		check(new String[][] {
+			{"foo", "/foo<CR>\"/p", "ffoooo"},
+			{"a", ":s/a/b/<CR>o<C-r>:<Esc>", "b\ns/a/b/"},
+		});
+	}
+
+	@Test
+	public void dotInMacrosAndNormal() throws IOException {
+		check(new String[][] {
+			{"abcd", "qaxq@a.", "d"},
+			{"abcd", ":normal x<CR>.", "cd"},
+			{"a\nb\nc", ":g/./normal A!<CR>", "a!\nb!\nc!"},
+		});
 	}
 
 	@Test
