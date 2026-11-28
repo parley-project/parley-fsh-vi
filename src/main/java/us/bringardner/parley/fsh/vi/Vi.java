@@ -157,12 +157,25 @@ public class Vi {
 		final int count;
 		final boolean hasCount;
 		final List<Integer> keys;
+		/** for a change made on a visual selection: its mode, null for a change made in normal mode */
+		final Mode visual;
+		/** the lines the selection went on beyond the first */
+		final int lines;
+		/** a selection on one line: the columns it went on beyond the first; on more lines: the last column in it */
+		final int cols;
 
 		Last(int reg, int count, boolean hasCount, List<Integer> keys) {
+			this(reg, count, hasCount, keys, null, 0, 0);
+		}
+
+		Last(int reg, int count, boolean hasCount, List<Integer> keys, Mode visual, int lines, int cols) {
 			this.reg = reg;
 			this.count = count;
 			this.hasCount = hasCount;
 			this.keys = keys;
+			this.visual = visual;
+			this.lines = lines;
+			this.cols = cols;
 		}
 	}
 
@@ -2328,7 +2341,15 @@ public class Vi {
 			replaying = true;
 			try {
 				int k2 = key();
-				doNormal(k2, l.reg, has ? count : l.count, has || l.hasCount);
+				if( l.visual != null ) {
+					select(l);
+					doVisual(k2, l.reg, l.count, l.hasCount, l.hasCount ? Math.max(1, l.count) : 1);
+					if( mode != Mode.NORMAL ) {
+						leaveVisual();
+					}
+				} else {
+					doNormal(k2, l.reg, has ? count : l.count, has || l.hasCount);
+				}
 			} finally {
 				replay = saved;
 				replaying = false;
@@ -2511,6 +2532,27 @@ public class Vi {
 
 	// ------------------------------------------------------------------ visual mode
 
+	/** select from the cursor as much as a change on a selection did, to do it again */
+	private void select(Last l) {
+		mode = l.visual;
+		anchorR = row;
+		anchorC = col;
+		int r = Math.min(row+l.lines, lastLine());
+		int c;
+		if( l.visual == Mode.VISUAL_LINE ) {
+			c = col;
+		} else if( l.lines == 0 ) {
+			c = col+l.cols;
+		} else {
+			c = l.cols;
+		}
+		row = r;
+		col = c == Integer.MAX_VALUE ? Math.max(0, len(r)-1) : Math.min(c, Math.max(0, len(r)-1));
+		if( c == Integer.MAX_VALUE ) {
+			want = c;
+		}
+	}
+
 	/** what is selected, as something an operator works on */
 	private Span visualSpan() {
 		int[] s = selection();
@@ -2569,12 +2611,24 @@ public class Vi {
 			}
 		}
 		int n = has ? Math.max(1, count) : 1;
-		noDot = true;
+		int[] sel = selection();
+		Mode was = mode;
+		if( !replaying ) {
+			rec = new ArrayList<>();
+			rec.add(k);
+		}
+		int before = modCount;
 		doc.beginGroup();
 		try {
 			doVisual(k, reg, count, has, n);
 		} finally {
 			doc.endGroup();
+			// what a change on a selection did is done again by . on the same amount of text from the cursor
+			if( !replaying && k != ':' && modCount != before && rec != null && mode == Mode.NORMAL && sel != null ) {
+				int lines = sel[2]-sel[0];
+				last = new Last(reg, count, has, new ArrayList<>(rec), was, lines, lines == 0 ? sel[3]-sel[1] : sel[3]);
+			}
+			rec = null;
 			if( mode == Mode.NORMAL ) {
 				clamp();
 			}

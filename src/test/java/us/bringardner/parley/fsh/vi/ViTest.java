@@ -280,6 +280,20 @@ public class ViTest {
 	}
 
 	@Test
+	public void dotRepeatsAChangeOnASelection() throws IOException {
+		check(new String[][] {
+			{"abcdefgh", "vld.", "efgh"},
+			{"abcdefgh", "vlUll.", "ABCDefgh"},
+			{"a\nb\nc\nd", "Vjd.", ""},
+			{"a\nb\nc\nd\ne", "Vd.", "c\nd\ne"},
+			{"a\nb\nc\nd", "Vj>j.", "\ta\n\t\tb\n\tc\nd"},
+			{"one two three four", "wviwcX<Esc>w.", "one X Xee four"},
+			{"abcdef", "vlrxll.", "xxxxef"},
+			{"abc\nabc\nabc\nabc", "vjd.", "bc\nabc"},
+		});
+	}
+
+	@Test
 	public void joiningAndCase() throws IOException {
 		check(new String[][] {
 			{"a\nb", "J", "a b"},
