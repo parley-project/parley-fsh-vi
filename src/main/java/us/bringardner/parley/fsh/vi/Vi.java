@@ -124,6 +124,19 @@ public class Vi {
 		public boolean autoIndent;
 		public boolean expandTab;
 		public boolean hlSearch;
+		/** lines longer than the screen go on in the next screen line */
+		public boolean wrap = true;
+		/** show tabs as ^I and the end of each line as $ */
+		public boolean list;
+		/** show where a / or ? search would go while it is being typed */
+		public boolean incSearch;
+		/** a new line after one that ends in { is indented more, and a } starts less (with autoindent) */
+		public boolean smartIndent;
+		public boolean relativeNumber;
+		/** a line being typed is broken at a blank when it is wider than this (0: it is not) */
+		public int textWidth;
+		/** the lines to keep in view above and below the cursor */
+		public int scrollOff;
 		public int tabStop = 8;
 		public int shiftWidth = 8;
 	}
@@ -239,6 +252,9 @@ public class Vi {
 	int anchorC;
 	Pattern lastPattern;
 	String lastPatternText = "";
+	/** :nohlsearch: the matches are not drawn until the next search */
+	boolean hlOff;
+	private int[] preview;
 	boolean lastForward = true;
 	private int findKind;
 	private char findChar;
@@ -264,7 +280,7 @@ public class Vi {
 			}
 		} catch( EndOfKeys e ) {
 			ended = true;
-			if( mode != Mode.NORMAL ) {
+			if( mode == Mode.INSERT || mode == Mode.REPLACE ) {
 				mode = Mode.NORMAL;
 			}
 		}
@@ -1171,10 +1187,58 @@ public class Vi {
 
 	// ------------------------------------------------------------------ searching and the command line
 
-	/** vi's pattern (what vim calls magic: \( \) \| \+ \? \{ \} \< \>) as a Java one */
+	/** very magic (\v) pattern as a magic one: ( ) | + ? { } < > = @ % are special without a backslash, and plain with one */
+	private static String magic(String v) {
+		StringBuilder sb = new StringBuilder();
+		boolean bracket = false;
+		for(int i = 0; i < v.length(); i++) {
+			char c = v.charAt(i);
+			if( bracket ) {
+				sb.append(c);
+				if( c == '\\' && i+1 < v.length() ) {
+					sb.append(v.charAt(++i));
+				} else if( c == ']' ) {
+					bracket = false;
+				}
+			} else if( c == '\\' && i+1 < v.length() ) {
+				char n = v.charAt(++i);
+				if( "()|+?{}<>=@%".indexOf(n) >= 0 ) {
+					sb.append(n);
+				} else {
+					sb.append(c).append(n);
+				}
+			} else if( c == '%' && i+1 < v.length() && v.charAt(i+1) == '(' ) {
+				sb.append("\\%(");
+				i++;
+			} else if( c == '@' ) {
+				sb.append("\\@");
+				while( i+1 < v.length() && "=!<0123456789".indexOf(v.charAt(i+1)) >= 0 ) {
+					sb.append(v.charAt(++i));
+				}
+			} else if( "()|+?{}<>=%".indexOf(c) >= 0 ) {
+				sb.append('\\').append(c);
+			} else if( c == '[' ) {
+				bracket = true;
+				sb.append(c);
+			} else {
+				sb.append(c);
+			}
+		}
+		return sb.toString();
+	}
+
+	/** vi's pattern (what vim calls magic: \( \) \| \+ \? \{ \} \< \>, and \v \%( \zs \ze \@= \@! \@<= \@<!) as a Java one */
 	static String javaPattern(String v) {
 		StringBuilder sb = new StringBuilder();
 		boolean bracket = false;
+		// where the groups still open began in sb, and the one that closed last
+		java.util.ArrayDeque<Integer> open = new java.util.ArrayDeque<>();
+		int closed = -1;
+		if( v.startsWith("\\v") ) {
+			v = magic(v.substring(2));
+		} else if( v.startsWith("\\m") ) {
+			v = v.substring(2);
+		}
 		for(int i = 0; i < v.length(); i++) {
 			char c = v.charAt(i);
 			if( bracket ) {
@@ -1196,20 +1260,86 @@ public class Vi {
 				char n = v.charAt(++i);
 				switch( n ) {
 				case '(':
+					open.push(sb.length());
+					sb.append('(');
+					break;
+				case '%':
+					if( i+1 < v.length() && v.charAt(i+1) == '(' ) {
+						i++;
+						open.push(sb.length());
+						sb.append("(?:");
+					} else {
+						sb.append("\\%");
+					}
+					break;
 				case ')':
+					if( !open.isEmpty() ) {
+						closed = open.pop();
+					}
+					sb.append(')');
+					break;
 				case '|':
-				case '{':
-				case '}':
 				case '+':
 				case '?':
 					sb.append(n);
 					break;
+				case '{': {
+					int e = v.indexOf('}', i);
+					if( e < 0 ) {
+						sb.append("\\{");
+						break;
+					}
+					String body = v.substring(i+1, v.charAt(e-1) == '\\' ? e-1 : e);
+					boolean lazy = body.startsWith("-");
+					if( lazy ) {
+						body = body.substring(1);
+					}
+					if( body.isEmpty() ) {
+						sb.append(lazy ? "*?" : "*");
+					} else {
+						sb.append('{').append(body.startsWith(",") ? "0"+body : body).append('}').append(lazy ? "?" : "");
+					}
+					i = e;
+					break;
+				}
 				case '<':
 				case '>':
 					sb.append("\\b");
 					break;
 				case '=':
 					sb.append('?');
+					break;
+				case '@': {
+					int j = i+1;
+					while( j < v.length() && Character.isDigit(v.charAt(j)) ) {
+						j++;
+					}
+					String look = null;
+					if( j < v.length() && (v.charAt(j) == '=' || v.charAt(j) == '!') ) {
+						look = "?"+v.charAt(j);
+						i = j;
+					} else if( j+1 < v.length() && v.charAt(j) == '<' && (v.charAt(j+1) == '=' || v.charAt(j+1) == '!') ) {
+						look = "?<"+v.charAt(j+1);
+						i = j+1;
+					}
+					if( look == null || closed < 0 ) {
+						sb.append("\\@");
+					} else if( sb.indexOf("(?:", closed) == closed ) {
+						sb.replace(closed+1, closed+3, look);
+					} else {
+						sb.insert(closed+1, look);
+					}
+					break;
+				}
+				case 'z':
+					if( i+1 < v.length() && (v.charAt(i+1) == 's' || v.charAt(i+1) == 'e') ) {
+						sb.append(v.charAt(++i) == 's' ? "(?<ZS>)" : "(?<ZE>)");
+					} else {
+						sb.append("\\z");
+					}
+					break;
+				case 'c':
+				case 'C':
 					break;
 				case '/':
 					sb.append('/');
@@ -1238,6 +1368,56 @@ public class Vi {
 		return sb.toString();
 	}
 
+	/** Where a match begins: after \zs if the pattern has it. */
+	static int mstart(Matcher m) {
+		try {
+			int s = m.start("ZS");
+			return s >= 0 ? s : m.start();
+		} catch( IllegalArgumentException e ) {
+			return m.start();
+		}
+	}
+
+	/** Where a match ends: at \ze if the pattern has it. */
+	static int mend(Matcher m) {
+		try {
+			int e = m.start("ZE");
+			return e >= 0 ? Math.max(e, mstart(m)) : m.end();
+		} catch( IllegalArgumentException e ) {
+			return m.end();
+		}
+	}
+
+	/** the text of a match, or of a group of it (0 is all) as the pattern's writer counts them: \zs and \ze are no group */
+	static String mgroup(Matcher m, int n) {
+		if( n == 0 ) {
+			return m.group().isEmpty() ? "" : m.group().substring(mstart(m)-m.start(), mend(m)-m.start());
+		}
+		String p = m.pattern().pattern();
+		int g = n;
+		if( p.contains("(?<ZS>)") || p.contains("(?<ZE>)") ) {
+			int seen = 0;
+			int actual = 0;
+			g = -1;
+			for(int i = 0; i < p.length(); i++) {
+				char c = p.charAt(i);
+				if( c == '\\' ) {
+					i++;
+				} else if( c == '(' ) {
+					boolean cap = i+1 >= p.length() || p.charAt(i+1) != '?' || p.startsWith("(?<", i) && i+3 < p.length() && p.charAt(i+3) != '=' && p.charAt(i+3) != '!';
+					if( cap ) {
+						actual++;
+						if( !p.startsWith("(?<ZS>)", i) && !p.startsWith("(?<ZE>)", i) && ++seen == n ) {
+							g = actual;
+							break;
+						}
+					}
+				}
+			}
+		}
+		return g < 1 || g > m.groupCount() || m.group(g) == null ? "" : m.group(g);
+	}
+
 	Pattern compile(String text) {
 		boolean ic = opt.ignoreCase;
 		if( ic && opt.smartCase ) {
@@ -1247,6 +1427,11 @@ public class Vi {
 					break;
 				}
 			}
+		}
+		if( text.contains("\\c") ) {
+			ic = true;
+		} else if( text.contains("\\C") ) {
+			ic = false;
 		}
 		try {
 			return Pattern.compile(javaPattern(text), ic ? Pattern.CASE_INSENSITIVE : 0);
@@ -1263,6 +1448,7 @@ public class Vi {
 		}
 		lastPattern = p;
 		lastPatternText = text;
+		hlOff = false;
 		return true;
 	}
 
@@ -1275,7 +1461,7 @@ public class Vi {
 		List<Integer> ret = new ArrayList<>();
 		Matcher m = p.matcher(line(r));
 		while( m.find() ) {
-			ret.add(m.start());
+			ret.add(mstart(m));
 		}
 		return ret;
 	}
@@ -1326,11 +1512,50 @@ public class Vi {
 		return null;
 	}
 
+	/** the places on a line the last search pattern matches, as {from, to}, for drawing (none after :noh) */
+	List<int[]> hlMatches(int r) {
+		List<int[]> ret = new ArrayList<>();
+		if( !opt.hlSearch || hlOff || lastPattern == null || r > lastLine() ) {
+			return ret;
+		}
+		Matcher m = lastPattern.matcher(line(r));
+		while( m.find() && ret.size() < 200 ) {
+			if( mend(m) > mstart(m) ) {
+				ret.add(new int[] {mstart(m), mend(m)});
+			}
+		}
+		return ret;
+	}
+
+	/** where a search being typed would go, as {row, col, length}, for drawing; or null */
+	int[] preview() {
+		return preview;
+	}
+
+	private void showPreview(String text, boolean forward) {
+		preview = null;
+		if( text.isEmpty() ) {
+			return;
+		}
+		String saved = msg;
+		Pattern p = compile(text);
+		if( p != null ) {
+			int[] at = nextMatch(p, row, col, forward);
+			if( at != null ) {
+				Matcher m = p.matcher(line(at[0]));
+				int len = m.find(at[1]) ? mend(m)-mstart(m) : 1;
+				preview = new int[] {at[0], at[1], Math.max(1, len)};
+			}
+		}
+		msg = saved;
+	}
+
 	private Mv searchMotion(boolean forward, int n) {
 		if( lastPattern == null ) {
 			error("E35: No previous regular expression");
 			return null;
 		}
+		hlOff = false;
 		int r = row;
 		int c = col;
 		for(int i = 0; i < n; i++) {
@@ -1353,6 +1578,9 @@ public class Vi {
 		try {
 			for(;;) {
 				cmdline = prompt+sb.toString();
+				if( opt.incSearch && (prompt == '/' || prompt == '?') ) {
+					showPreview(sb.toString(), prompt == '/');
+				}
 				int k = key();
 				if( k == Keys.ESC || k == 3 ) {
 					return null;
@@ -1392,6 +1620,7 @@ public class Vi {
 			}
 		} finally {
 			cmdline = null;
+			preview = null;
 		}
 	}
 
@@ -1967,9 +2196,61 @@ public class Vi {
 
 	// ------------------------------------------------------------------ insert mode
 
+	/** the indent for a line made after text up to a column of a line: the line's, and more after a { with smartindent */
+	String newIndent(int r, int upTo) {
+		if( !opt.autoIndent ) {
+			return "";
+		}
+		String ind = indentOf(r);
+		if( opt.smartIndent && line(r).substring(0, Math.min(upTo, len(r))).trim().endsWith("{") ) {
+			return indentString(indentWidth(r)+opt.shiftWidth);
+		}
+		return ind;
+	}
+
+	/** textwidth: a line that got wider than it is broken at the last blank that leaves it within it */
+	private void wrapLine() {
+		String l = line(row);
+		if( displayCol(l, col) <= opt.textWidth ) {
+			return;
+		}
+		int first = indentOf(row).length();
+		// the blanks to break at: the last run that leaves the line within the width, else the first run (a word wider than the line)
+		int bs = -1;
+		int be = -1;
+		for(int i = Math.min(col, l.length())-1; i > first; i--) {
+			if( !blank(l.charAt(i)) ) {
+				continue;
+			}
+			int s = i;
+			while( s > first && blank(l.charAt(s-1)) ) {
+				s--;
+			}
+			int e = i+1;
+			while( e < l.length() && blank(l.charAt(e)) ) {
+				e++;
+			}
+			if( s > first ) {
+				bs = s;
+				be = e;
+				if( displayCol(l, s) <= opt.textWidth ) {
+					break;
+				}
+			}
+			i = s;
+		}
+		if( bs < 0 ) {
+			return;
+		}
+		String ind = opt.autoIndent ? indentOf(row) : "";
+		change(row, bs, row, be, "\n"+ind);
+		col = ind.length()+Math.max(0, col-be);
+		row++;
+	}
+
 	private void typeChar(char c, StringBuilder typed) {
 		if( c == '\n' ) {
-			String ind = opt.autoIndent ? indentOf(row) : "";
+			String ind = newIndent(row, col);
 			if( opt.autoIndent && len(row) > 0 && line(row).trim().isEmpty() && col == len(row) ) {
 				// a line with nothing but the automatic indent loses it
 				change(row, 0, row, len(row), "");
@@ -1979,8 +2260,16 @@ public class Vi {
 			row++;
 			col = ind.length();
 		} else {
+			if( c == '}' && opt.autoIndent && opt.smartIndent && line(row).substring(0, Math.min(col, len(row))).trim().isEmpty() && col > 0 ) {
+				String ind = indentString(indentWidth(row)-opt.shiftWidth);
+				change(row, 0, row, col, ind);
+				col = ind.length();
+			}
 			insertText(row, col, String.valueOf(c));
 			col++;
+			if( opt.textWidth > 0 && !blank(c) ) {
+				wrapLine();
+			}
 		}
 		typed.append(c);
 	}
@@ -2200,7 +2489,7 @@ public class Vi {
 			col = len(row);
 			break;
 		case 'o': {
-			String ind = opt.autoIndent ? indentOf(row) : "";
+			String ind = newIndent(row, len(row));
 			insertText(row, len(row), "\n"+ind);
 			row++;
 			col = ind.length();

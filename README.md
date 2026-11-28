@@ -27,10 +27,11 @@ Install `parley-fsh-scribe` first (`mvn install` there), then `mvn package` here
 5. Registers: `""`, `"0`, `"1`-`"9`, `"-`, `"a`-`"z` (`"A` appends), `"_`; macros `q` and `@`.
 6. Ex commands: `:w :wq :x :q :q! :e! :r :s :& :g :v :d :y :pu :m :t :co :j :> :< :normal :set :noh :u :red :k :f := :nu :p :reg :sort`, with ranges (`%`, `.`, `$`, numbers, `'a`, `/pat/`, `+n`, `;`).
 7. `:s` flags `g c i I e &`, with `& \1`-`\9 \n \r \t \u \U \l \L \e \E` in the replacement. `:g` is one undo.
-8. Options (`:set`): `ai et ic scs ws nu sw ts`.
-9. `.` repeats a change made on a selection, on the same amount of text from the cursor.
-10. Visual block (`Ctrl-V`): `d x D y p P c C I A r u U ~ o O $`, put back as a rectangle with short lines padded; columns are screen columns, so tabs line up. `>` `<` `J` work on the whole lines of the block.
-11. `ZZ` and `ZQ`. A failed save keeps a copy of the text, and says where.
+8. Options (`:set`): `ai et ic scs ws nu rnu sw ts tw so wrap list hls is si`.
+9. Patterns: `\\{n,m}` `\\{-n,m}` `\\v` `\\%(` `\\zs` `\\ze` `\\@=` `\\@!` `\\@<=` `\\@<!` `\\c` `\\C`; `hls` draws the matches, `is` shows where a search being typed goes.
+10. `.` repeats a change made on a selection, on the same amount of text from the cursor.
+11. Visual block (`Ctrl-V`): `d x D y p P c C I A r u U ~ o O $`, put back as a rectangle with short lines padded; columns are screen columns, so tabs line up. `>` `<` `J` work on the whole lines of the block.
+12. `ZZ` and `ZQ`. A failed save keeps a copy of the text, and says where.
 
 ## Not yet
 

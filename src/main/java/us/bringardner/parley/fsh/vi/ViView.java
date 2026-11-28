@@ -21,6 +21,8 @@
 package us.bringardner.parley.fsh.vi;
 
 import java.io.IOException;
+import java.util.HashMap;
+import java.util.Map;
 
 import com.googlecode.lanterna.SGR;
 import com.googlecode.lanterna.TerminalPosition;
@@ -106,12 +108,14 @@ public class ViView implements Vi.Source {
 		}
 	}
 
-	/** the text of a line as it is drawn: a tab is blanks to the next tab stop, what can't be shown is ? */
-	static String expand(String line, int tab) {
+	/** the text of a line as it is drawn: a tab is blanks to the next tab stop (^I with list), what can't be shown is ? */
+	static String expand(String line, int tab, boolean list) {
 		StringBuilder sb = new StringBuilder(line.length()+8);
 		for(int i = 0; i < line.length(); i++) {
 			char c = line.charAt(i);
-			if( c == '\t' ) {
+			if( c == '\t' && list ) {
+				sb.append("^I");
+			} else if( c == '\t' ) {
 				do {
 					sb.append(' ');
 				} while( sb.length()%tab != 0 );
@@ -121,10 +125,54 @@ public class ViView implements Vi.Source {
 				sb.append(c);
 			}
 		}
+		if( list ) {
+			sb.append('$');
+		}
 		return sb.toString();
 	}
 
-	private void draw() throws IOException {
+	/** the screen column of a character of a line as it is drawn */
+	private int dcol(String line, int c) {
+		return expand(line.substring(0, Math.min(c, line.length())), vi.opt.tabStop, vi.opt.list).length()-(vi.opt.list ? 1 : 0);
+	}
+
+	/** where the screen cells of the text are: the screen line each text line begins on, the width of the text, the gutter */
+	private final Map<Integer, Integer> rowY = new HashMap<>();
+	private int textWidth;
+	private int gutterWidth;
+
+	/** the screen cell of a column of a line, or null if it is not on the screen */
+	private int[] cell(int r, int vcol, int height) {
+		Integer y0 = rowY.get(r);
+		if( y0 == null ) {
+			return null;
+		}
+		int x;
+		int y = y0;
+		if( vi.opt.wrap ) {
+			y += vcol/textWidth;
+			x = vcol%textWidth;
+		} else {
+			x = vcol-left;
+			if( x < 0 || x >= textWidth ) {
+				return null;
+			}
+		}
+		return y < height ? new int[] {gutterWidth+x, y} : null;
+	}
+
+	private int rowsOf(int r) {
+		if( !vi.opt.wrap ) {
+			return 1;
+		}
+		int w = expand(vi.line(r), vi.opt.tabStop, vi.opt.list).length();
+		if( r == vi.row ) {
+			w = Math.max(w, dcol(vi.line(r), vi.col)+1);
+		}
+		return Math.max(1, (w+textWidth-1)/textWidth);
+	}
+
+	void draw() throws IOException {
 		screen.doResizeIfNecessary();
 		TerminalSize size = screen.getTerminalSize();
 		int cols = size.getColumns();
@@ -132,42 +180,80 @@ public class ViView implements Vi.Source {
 		int height = Math.max(1, rows-1);
 		vi.height = height;
 		int lines = vi.lines();
-		int gutter = vi.opt.number ? String.valueOf(lines).length()+1 : 0;
+		boolean numbers = vi.opt.number || vi.opt.relativeNumber;
+		int gutter = numbers ? String.valueOf(lines).length()+1 : 0;
 		int text = Math.max(1, cols-gutter);
-		if( vi.row < vi.top ) {
-			vi.top = vi.row;
-		} else if( vi.row >= vi.top+height ) {
-			vi.top = vi.row-height+1;
+		textWidth = text;
+		gutterWidth = gutter;
+		int so = Math.min(vi.opt.scrollOff, (height-1)/2);
+		int curCol = dcol(vi.line(vi.row), vi.col);
+		int[] pv = vi.preview();
+		int focus = pv != null ? pv[0] : vi.row;
+		if( focus < vi.top+(focus == vi.row ? so : 0) ) {
+			vi.top = Math.max(0, focus-(focus == vi.row ? so : 0));
+		}
+		for(;;) {
+			int used = 0;
+			for(int r = vi.top; r <= Math.min(lines-1, focus+(focus == vi.row ? so : 0)); r++) {
+				used += rowsOf(r);
+			}
+			if( used <= height || vi.top >= focus ) {
+				break;
+			}
+			vi.top++;
 		}
 		vi.top = Math.max(0, Math.min(vi.top, lines-1));
-		int tab = vi.opt.tabStop;
-		int curCol = vi.displayCol(vi.line(vi.row), vi.col);
-		if( curCol < left ) {
-			left = curCol;
-		} else if( curCol >= left+text ) {
-			left = curCol-text+1;
+		if( !vi.opt.wrap ) {
+			if( curCol < left ) {
+				left = curCol;
+			} else if( curCol >= left+text ) {
+				left = curCol-text+1;
+			}
+		} else {
+			left = 0;
 		}
 		screen.clear();
+		rowY.clear();
 		TextGraphics g = screen.newTextGraphics();
-		for(int y = 0; y < height; y++) {
-			int r = vi.top+y;
-			if( r >= lines ) {
-				g.putString(0, y, "~");
-				continue;
+		int y = 0;
+		int r = vi.top;
+		for(; y < height && r < lines; r++) {
+			rowY.put(r, y);
+			if( numbers ) {
+				String n;
+				boolean cur = r == vi.row;
+				if( vi.opt.relativeNumber ) {
+					n = cur ? (vi.opt.number ? String.valueOf(r+1) : "0") : String.valueOf(Math.abs(r-vi.row));
+				} else {
+					n = String.valueOf(r+1);
+				}
+				g.putString(vi.opt.relativeNumber && vi.opt.number && cur ? 0 : Math.max(0, gutter-1-n.length()), y, n);
 			}
-			if( gutter > 0 ) {
-				String n = String.valueOf(r+1);
-				g.putString(Math.max(0, gutter-1-n.length()), y, n);
-			}
-			String s = expand(vi.line(r), tab);
-			if( s.length() > left ) {
-				g.putString(gutter, y, s.substring(left, Math.min(s.length(), left+text)));
+			String s = expand(vi.line(r), vi.opt.tabStop, vi.opt.list);
+			if( vi.opt.wrap ) {
+				int n = rowsOf(r);
+				for(int i = 0; i < n && y+i < height; i++) {
+					int from = i*text;
+					if( from < s.length() ) {
+						g.putString(gutter, y+i, s.substring(from, Math.min(s.length(), from+text)));
+					}
+				}
+				y += n;
+			} else {
+				if( s.length() > left ) {
+					g.putString(gutter, y, s.substring(left, Math.min(s.length(), left+text)));
+				}
+				y++;
 			}
 		}
-		highlight(gutter, text, height);
+		for(; y < height; y++) {
+			g.putString(0, y, "~");
+		}
+		highlight(height);
 		String bottom;
 		int cursorX;
 		int cursorY;
+		int[] at = cell(vi.row, curCol, height);
 		if( vi.cmdline != null ) {
 			bottom = vi.cmdline;
 			cursorX = Math.min(cols-1, bottom.length());
@@ -177,7 +263,7 @@ public class ViView implements Vi.Source {
 			if( vi.recording() != 0 ) {
 				left1 = (left1.isEmpty() ? "" : left1+"  ")+"recording @"+(char)vi.recording();
 			}
-			String right = (vi.row+1)+","+(curCol+1)+(lines > 1 ? "  "+(100*(vi.row+1)/lines)+"%" : "");
+			String right = (vi.row+1)+","+(vi.displayCol(vi.line(vi.row), vi.col)+1)+(lines > 1 ? "  "+(100*(vi.row+1)/lines)+"%" : "");
 			StringBuilder sb = new StringBuilder(left1);
 			if( cols-right.length()-1 > left1.length() ) {
 				while( sb.length() < cols-right.length()-1 ) {
@@ -186,29 +272,48 @@ public class ViView implements Vi.Source {
 				sb.append(right);
 			}
 			bottom = sb.toString();
-			cursorX = gutter+curCol-left;
-			cursorY = vi.row-vi.top;
+			cursorX = at == null ? 0 : at[0];
+			cursorY = at == null ? 0 : at[1];
 		}
 		g.putString(0, rows-1, bottom.length() > cols ? bottom.substring(0, cols) : bottom);
 		screen.setCursorPosition(new TerminalPosition(Math.max(0, Math.min(cols-1, cursorX)), Math.max(0, cursorY)));
 		screen.refresh();
 	}
 
-	/** the selected text is drawn in reverse */
-	private void highlight(int gutter, int text, int height) {
+	private void reverse(int r, int from, int to, int height, SGR sgr) {
+		for(int v = from; v < to; v++) {
+			int[] p = cell(r, v, height);
+			if( p != null ) {
+				TextCharacter c = screen.getBackCharacter(p[0], p[1]);
+				screen.setCharacter(p[0], p[1], c.withModifier(sgr));
+			}
+		}
+	}
+
+	/** the selected text is drawn in reverse, the matches of a search underlined, and a search being typed in reverse */
+	private void highlight(int height) {
+		int first = vi.top;
+		int lastShown = vi.top;
+		for(Integer r : rowY.keySet()) {
+			lastShown = Math.max(lastShown, r);
+		}
+		for(int r = first; r <= lastShown; r++) {
+			String line = vi.line(r);
+			for(int[] m : vi.hlMatches(r)) {
+				reverse(r, dcol(line, m[0]), dcol(line, m[1]), height, SGR.UNDERLINE);
+			}
+		}
+		int[] pv = vi.preview();
+		if( pv != null && rowY.containsKey(pv[0]) ) {
+			String line = vi.line(pv[0]);
+			reverse(pv[0], dcol(line, pv[1]), dcol(line, pv[1]+pv[2]), height, SGR.REVERSE);
+		}
 		int[] rect = vi.blockRect();
 		if( rect != null ) {
-			for(int y = 0; y < height; y++) {
-				int r = vi.top+y;
-				if( r >= vi.lines() || r < rect[0] || r > rect[1] ) {
-					continue;
-				}
+			for(int r = Math.max(rect[0], first); r <= Math.min(rect[1], lastShown); r++) {
 				String line = vi.line(r);
-				int to = rect[3] == Integer.MAX_VALUE ? vi.displayCol(line, line.length())+1 : rect[3]+1;
-				for(int x = Math.max(rect[2], left); x < Math.min(to, left+text); x++) {
-					TextCharacter c = screen.getBackCharacter(gutter+x-left, y);
-					screen.setCharacter(gutter+x-left, y, c.withModifier(SGR.REVERSE));
-				}
+				int to = rect[3] == Integer.MAX_VALUE ? dcol(line, line.length())+1 : rect[3]+1;
+				reverse(r, rect[2], to, height, SGR.REVERSE);
 			}
 			return;
 		}
@@ -216,22 +321,14 @@ public class ViView implements Vi.Source {
 		if( sel == null ) {
 			return;
 		}
-		int tab = vi.opt.tabStop;
-		for(int y = 0; y < height; y++) {
-			int r = vi.top+y;
-			if( r >= vi.lines() || r < sel[0] || r > sel[2] ) {
-				continue;
-			}
+		for(int r = Math.max(sel[0], first); r <= Math.min(sel[2], lastShown); r++) {
 			String line = vi.line(r);
-			int from = r == sel[0] ? vi.displayCol(line, sel[1]) : 0;
-			int to = r == sel[2] && sel[3] != Integer.MAX_VALUE ? vi.displayCol(line, Math.min(line.length(), sel[3]+1)) : vi.displayCol(line, line.length())+1;
+			int from = r == sel[0] ? dcol(line, sel[1]) : 0;
+			int to = r == sel[2] && sel[3] != Integer.MAX_VALUE ? dcol(line, Math.min(line.length(), sel[3]+1)) : dcol(line, line.length())+1;
 			if( to <= from ) {
 				to = from+1;
 			}
-			for(int x = Math.max(from, left); x < Math.min(to, left+text); x++) {
-				TextCharacter c = screen.getBackCharacter(gutter+x-left, y);
-				screen.setCharacter(gutter+x-left, y, c.withModifier(SGR.REVERSE));
-			}
+			reverse(r, from, to, height, SGR.REVERSE);
 		}
 	}
 }

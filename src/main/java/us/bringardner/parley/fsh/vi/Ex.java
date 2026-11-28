@@ -476,6 +476,8 @@ class Ex {
 			set(arg);
 			return;
 		case "nohlsearch":
+			vi.hlOff = true;
+			return;
 		case "syntax":
 		case "filetype":
 		case "redraw":
@@ -734,7 +736,7 @@ class Ex {
 			int here = 0;
 			while( m.find() ) {
 				if( confirm && !all ) {
-					vi.setCursor(r, m.start());
+					vi.setCursor(r, Vi.mstart(m));
 					int a = vi.ask("replace with "+rep+" (y/n/a/q/l)?");
 					if( a == 'q' || a == 0 ) {
 						stop = true;
@@ -753,13 +755,13 @@ class Ex {
 						stop = true;
 					}
 				}
-				out.append(line, at, m.start()).append(expand(rep, m));
-				at = m.end();
+				out.append(line, at, Vi.mstart(m)).append(expand(rep, m));
+				at = Vi.mend(m);
 				here++;
 				if( !global || stop ) {
 					break;
 				}
-				if( m.end() == m.start() && m.end() >= line.length() ) {
+				if( Vi.mend(m) == Vi.mstart(m) && Vi.mend(m) >= line.length() ) {
 					break;
 				}
 			}
@@ -799,12 +801,12 @@ class Ex {
 			char c = rep.charAt(i);
 			String piece = null;
 			if( c == '&' ) {
-				piece = m.group();
+				piece = Vi.mgroup(m, 0);
 			} else if( c == '\\' && i+1 < rep.length() ) {
 				char n = rep.charAt(++i);
 				if( n >= '0' && n <= '9' ) {
 					int g = n-'0';
-					piece = g <= m.groupCount() && m.group(g) != null ? m.group(g) : "";
+					piece = Vi.mgroup(m, g);
 				} else if( n == 'n' || n == 'r' ) {
 					piece = "\n";
 				} else if( n == 't' ) {
@@ -1031,6 +1033,12 @@ class Ex {
 		case "sw":
 		case "shiftwidth":
 			return String.valueOf(vi.opt.shiftWidth);
+		case "tw":
+		case "textwidth":
+			return String.valueOf(vi.opt.textWidth);
+		case "so":
+		case "scrolloff":
+			return String.valueOf(vi.opt.scrollOff);
 		default:
 			return "";
 		}
@@ -1067,6 +1075,48 @@ class Ex {
 		case "hlsearch":
 			o.hlSearch = toggle ? !o.hlSearch : on;
 			return true;
+		case "wrap":
+			o.wrap = toggle ? !o.wrap : on;
+			return true;
+		case "list":
+			o.list = toggle ? !o.list : on;
+			return true;
+		case "is":
+		case "incsearch":
+			o.incSearch = toggle ? !o.incSearch : on;
+			return true;
+		case "si":
+		case "smartindent":
+			o.smartIndent = toggle ? !o.smartIndent : on;
+			return true;
+		case "rnu":
+		case "relativenumber":
+			o.relativeNumber = toggle ? !o.relativeNumber : on;
+			return true;
+		case "tw":
+		case "textwidth":
+		case "so":
+		case "scrolloff": {
+			if( val == null ) {
+				vi.msg = name+"="+show(name);
+				return true;
+			}
+			try {
+				int n = Integer.parseInt(val);
+				if( n < 0 || n > 1000 ) {
+					fail("E474: Invalid argument: "+name+"="+val);
+					return true;
+				}
+				if( name.startsWith("t") ) {
+					o.textWidth = n;
+				} else {
+					o.scrollOff = n;
+				}
+			} catch( NumberFormatException x ) {
+				fail("E521: Number required after =: "+name+"="+val);
+			}
+			return true;
+		}
 		case "ts":
 		case "tabstop":
 		case "sw":

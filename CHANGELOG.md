@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-11-28: options and patterns
+
+- Options: `wrap` (on by default: a long line goes on in the next screen line), `list`, `hlsearch` (matches underlined, `:noh` clears), `incsearch`, `smartindent`, `relativenumber` (with `number` the cursor's line shows its own number), `textwidth` and `scrolloff`.
+- Patterns: `\\{n,m}`, `\\{-n,m}`, `\\v`, `\\%(`, `\\zs`, `\\ze`, `\\@=`, `\\@!`, `\\@<=`, `\\@<!`, `\\c`, `\\C`.
+- Keys that ended while in visual mode leave the mode alone (so a screen can be drawn from a script).
+
 ## 2026-11-28: jumps, change marks, z and g commands
 
 - `Ctrl-O` and `Tab` go back and forward in the jump list; the marks `. ^ [ ]` and `A`-`Z` work; `g;` and `g,` go through the places the text changed; `gi` inserts where insert last ended; `gv` selects again; `ga` says the character's code.

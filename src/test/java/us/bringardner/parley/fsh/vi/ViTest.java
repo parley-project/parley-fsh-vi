@@ -385,6 +385,96 @@ public class ViTest {
 	}
 
 	@Test
+	public void patternsFromVim() throws IOException {
+		check(new String[][] {
+			{"aaaa", ":s/a\\{2,3}/X/<CR>", "Xa"},
+			{"aaa", ":s/a\\{-1,}/X/<CR>", "Xaa"},
+			{"aaaa", ":s/a\\{2}/X/<CR>", "Xaa"},
+			{"abab c", ":s/\\v(a|b)+/X/<CR>", "X c"},
+			{"a1 b22", ":s/\\v\\d{2}/N/<CR>", "a1 bN"},
+			{"foobar", ":s/foo\\zsbar/X/<CR>", "fooX"},
+			{"  abc", ":s/^\\s*\\zs\\w/X/<CR>", "  Xbc"},
+			{"foobar", ":s/foo\\zebar/X/<CR>", "Xbar"},
+			{"ab", ":s/\\(a\\)\\zs\\(b\\)/[\\2]/<CR>", "a[b]"},
+			{"foobar foobaz", ":s/foo\\(bar\\)\\@=/X/<CR>", "Xbar foobaz"},
+			{"foobar foobaz", ":s/foo\\(bar\\)\\@!/X/<CR>", "foobar Xbaz"},
+			{"foobar", ":s/\\(foo\\)\\@<=bar/X/<CR>", "fooX"},
+			{"abab", ":s/\\%(a\\|b\\)\\+/X/<CR>", "X"},
+			{"Foo foo", ":s/\\cFOO/X/g<CR>", "X X"},
+			{"Foo foo", ":set ic<CR>:s/\\Cfoo/X/g<CR>", "Foo X"},
+		});
+		Vi vi = open("one\nfoo\n");
+		vi.feed("/\\cFOO<CR>");
+		assertEquals(1, vi.row());
+	}
+
+	@Test
+	public void insertOptions() throws IOException {
+		check(new String[][] {
+			{"", ":set tw=10<CR>iaaaa bbbb cccc<Esc>", "aaaa bbbb\ncccc"},
+			{"", ":set tw=10<CR>iaaaaaaaaaaaaaaa bb<Esc>", "aaaaaaaaaaaaaaa\nbb"},
+			{"  x", ":set tw=10 ai<CR>A aaaa bbbb<Esc>", "  x aaaa\n  bbbb"},
+			{"if (x) {", ":set ai si sw=4 et<CR>oy<Esc>", "if (x) {\n    y"},
+			{"{", ":set ai si sw=4 et<CR>A<CR>y<CR>}<Esc>", "{\n    y\n}"},
+			{"{", ":set ai sw=4 et<CR>A<CR>y<CR>}<Esc>", "{\ny\n}"},
+		});
+	}
+
+	@Test
+	public void searchDrawing() throws IOException {
+		Vi vi = open("foo\nbar\n");
+		vi.feed(":set hls<CR>/o<CR>");
+		assertEquals(2, vi.hlMatches(0).size());
+		assertEquals(1, vi.hlMatches(0).get(0)[0]);
+		assertEquals(0, vi.hlMatches(1).size());
+		vi.feed(":noh<CR>");
+		assertEquals(0, vi.hlMatches(0).size());
+		vi.feed("n");
+		assertEquals(2, vi.hlMatches(0).size());
+		vi.feed(":set nohls<CR>");
+		assertEquals(0, vi.hlMatches(0).size());
+	}
+
+	@Test
+	public void incsearchShowsWhereItWouldGo() throws IOException {
+		Vi vi = open("one\ntwo foo\n");
+		vi.feed(":set is<CR>");
+		int[][] seen = new int[1][];
+		int[] keys = Keys.parse("/fo");
+		int[] at = {0};
+		try {
+			vi.run(()->{
+				if( at[0] < keys.length ) {
+					return keys[at[0]++];
+				}
+				seen[0] = vi.preview();
+				return -1;
+			});
+		} finally {
+			assertEquals(null, vi.preview());
+		}
+		assertEquals(1, seen[0][0]);
+		assertEquals(4, seen[0][1]);
+		assertEquals(2, seen[0][2]);
+		assertEquals(0, vi.row());
+	}
+
+	@Test
+	public void numericOptions() throws IOException {
+		Vi vi = open("a\n");
+		vi.feed(":set so=3 tw=40 rnu list nowrap is si<CR>");
+		assertEquals(3, vi.options().scrollOff);
+		assertEquals(40, vi.options().textWidth);
+		assertTrue(vi.options().relativeNumber);
+		assertTrue(vi.options().list);
+		assertFalse(vi.options().wrap);
+		assertTrue(vi.options().incSearch);
+		assertTrue(vi.options().smartIndent);
+		vi.feed(":set tw=x<CR>");
+		assertTrue(vi.message().startsWith("E521"), vi.message());
+	}
+
+	@Test
 	public void joiningAndCase() throws IOException {
 		check(new String[][] {
 			{"a\nb", "J", "a b"},
