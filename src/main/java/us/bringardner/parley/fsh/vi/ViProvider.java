@@ -21,12 +21,16 @@
 package us.bringardner.parley.fsh.vi;
 
 import java.io.IOException;
+import java.util.ArrayList;
+import java.util.List;
 
 import us.bringardner.fsh.NativeKeyboard;
+import us.bringardner.fsh.ShellCommand;
 import us.bringardner.fsh.ShellContext;
 import us.bringardner.fsh.spi.BrowserProvider;
 import us.bringardner.fsh.spi.EditRequest;
 import us.bringardner.fsh.spi.EditorProvider;
+import us.bringardner.parley.files.FileSource;
 import us.bringardner.parley.files.viewer.tui.lanterna.Tui;
 import us.bringardner.parley.fsh.scribe.Stored;
 import us.bringardner.parley.fsh.scribe.SuspendGuard;
@@ -54,8 +58,27 @@ public class ViProvider implements EditorProvider {
 
 	@Override
 	public int edit(ShellContext ctx, EditRequest request) throws IOException {
-		Stored stored = Stored.read(request.file);
+		return run(ctx, List.of(request));
+	}
+
+	/** edit a b c: one session with an argument list, so :n goes to the next file, as in vi */
+	@Override
+	public int edit(ShellContext ctx, List<EditRequest> requests) throws IOException {
+		return run(ctx, requests);
+	}
+
+	private int run(ShellContext ctx, List<EditRequest> requests) throws IOException {
+		Stored stored = Stored.read(requests.get(0).file);
 		Vi vi = new Vi(stored);
+		List<String> names = new ArrayList<>();
+		List<FileSource> files = new ArrayList<>();
+		for(EditRequest r : requests) {
+			names.add(r.name);
+			files.add(r.file);
+		}
+		vi.setArgs(names, files);
+		// (:n a b names files as the shell does: relative to its directory, a pattern for every match)
+		vi.setResolver(name->ShellCommand.getFiles(ctx, name));
 		try {
 			vi.startup();
 		} catch( IOException | RuntimeException e ) {

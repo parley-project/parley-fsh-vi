@@ -48,6 +48,7 @@ class Ex {
 		{"map", "3"}, {"nmap", "2"}, {"vmap", "2"}, {"imap", "2"}, {"noremap", "2"}, {"nnoremap", "2"}, {"vnoremap", "2"}, {"inoremap", "3"},
 		{"unmap", "3"}, {"nunmap", "3"}, {"vunmap", "2"}, {"iunmap", "2"}, {"mapclear", "4"}, {"nmapclear", "5"}, {"vmapclear", "5"}, {"imapclear", "5"},
 		{"abbreviate", "2"}, {"iabbrev", "2"}, {"noreabbrev", "5"}, {"inoreabbrev", "6"}, {"unabbreviate", "3"}, {"iunabbrev", "3"}, {"abclear", "3"}, {"iabclear", "4"},
+		{"next", "1"}, {"Next", "1"}, {"previous", "4"}, {"rewind", "3"}, {"first", "3"}, {"last", "2"}, {"args", "2"}, {"wnext", "2"}, {"wNext", "2"}, {"wprevious", "2"},
 		{"source", "2"}, {"retab", "3"}, {"center", "2"}, {"left", "2"}, {"right", "2"},
 	};
 
@@ -407,7 +408,21 @@ class Ex {
 		vi.want = vi.col;
 	}
 
+	/** :q and :wq with files of the argument list not edited yet say so once, as vi does; the next one leaves */
+	private void leave(boolean bang) {
+		int more = bang ? 0 : vi.moreFiles();
+		if( more > 0 && !vi.quitWarned ) {
+			vi.quitWarned = true;
+			fail("E173: "+more+" more file"+(more == 1 ? "" : "s")+" to edit");
+		} else {
+			vi.setQuit();
+		}
+	}
+
 	private void dispatch(String c, boolean bang, String rest, String arg, int r1, int r2, int given) throws IOException {
+		if( !c.equals("quit") && !c.equals("wq") && !c.equals("xit") ) {
+			vi.quitWarned = false;
+		}
 		switch( c ) {
 		case "write":
 			write(bang, arg, r1, r2, given);
@@ -415,11 +430,11 @@ class Ex {
 		case "wq":
 		case "xit":
 			if( c.equals("xit") && vi.isClean() ) {
-				vi.setQuit();
+				leave(bang);
 				return;
 			}
 			if( vi.write(bang) ) {
-				vi.setQuit();
+				leave(bang);
 			}
 			return;
 		case "wall":
@@ -434,9 +449,51 @@ class Ex {
 		case "qall":
 			if( !vi.isClean() && !bang ) {
 				fail("E37: No write since last change (add ! to override)");
+			} else if( c.equals("quit") ) {
+				leave(bang);
 			} else {
 				vi.setQuit();
 			}
+			return;
+		case "next":
+			if( !arg.isEmpty() ) {
+				if( !vi.newArgs(arg, bang) ) {
+					failed = true;
+				}
+			} else if( !vi.gotoArg(vi.argIndex()+1, bang) ) {
+				failed = true;
+			}
+			return;
+		case "wnext":
+			if( vi.write(bang) && !vi.gotoArg(vi.argIndex()+1, bang) ) {
+				failed = true;
+			}
+			return;
+		case "Next":
+		case "previous":
+			if( !vi.gotoArg(vi.argIndex()-1, bang) ) {
+				failed = true;
+			}
+			return;
+		case "wNext":
+		case "wprevious":
+			if( vi.write(bang) && !vi.gotoArg(vi.argIndex()-1, bang) ) {
+				failed = true;
+			}
+			return;
+		case "rewind":
+		case "first":
+			if( !vi.gotoArg(0, bang) ) {
+				failed = true;
+			}
+			return;
+		case "last":
+			if( !vi.gotoArg(vi.argCount()-1, bang) ) {
+				failed = true;
+			}
+			return;
+		case "args":
+			vi.msg = vi.argsLine();
 			return;
 		case "edit":
 			if( !arg.isEmpty() ) {
@@ -580,7 +637,8 @@ class Ex {
 			return;
 		}
 		case "file":
-			vi.msg = "\""+vi.stored.file().getName()+"\""+(vi.isClean() ? "" : " [Modified]")+" "+vi.lines()+" lines";
+			vi.msg = "\""+vi.stored.file().getName()+"\""+(vi.isClean() ? "" : " [Modified]")+" "+vi.lines()+" lines"
+					+(vi.argCount() > 1 ? " (file "+(vi.argIndex()+1)+" of "+vi.argCount()+")" : "");
 			return;
 		case "=":
 			vi.msg = String.valueOf(given == 0 ? vi.lines() : r2);

@@ -34,6 +34,7 @@ import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
 
 import us.bringardner.parley.fsh.scribe.Document;
+import us.bringardner.parley.files.FileSource;
 import us.bringardner.parley.fsh.scribe.Stored;
 
 /**
@@ -209,6 +210,15 @@ public class Vi {
 	final Block block = new Block(this);
 	Stored stored;
 	Document doc;
+	/** the argument list (vi a b): the names as they were typed, the files they are, and which one is being edited */
+	private List<String> argNames = new ArrayList<>();
+	private List<FileSource> argFiles = new ArrayList<>();
+	private int argIndex;
+	/** the last file of the argument list has been edited: :q no longer says that more files are to be edited */
+	private boolean sawLast = true;
+	/** :q has said that more files are to be edited; the next one leaves */
+	boolean quitWarned;
+	private Resolver resolver;
 	int row;
 	int col;
 	/** the column a vertical move goes back to; MAX_VALUE after $ */
@@ -266,9 +276,138 @@ public class Vi {
 	String lastSubFlags = "";
 	final Ex ex = new Ex(this);
 
+	/** what the names after :n are: a pattern names every file it matches */
+	public interface Resolver {
+		List<FileSource> resolve(String name) throws IOException;
+	}
+
 	public Vi(Stored stored) {
 		this.stored = stored;
 		this.doc = new Document(stored.text());
+		argNames.add(stored.file().getName());
+		argFiles.add(stored.file());
+	}
+
+	/**
+	 * Make the argument list of vi a b: the files edit was given, in order, the first of which is the one
+	 * this was made with. :n :N :prev :rew :last :args and :wn go through it.
+	 *
+	 * @param names the names as they were typed, for messages
+	 */
+	public void setArgs(List<String> names, List<FileSource> files) {
+		if( files.isEmpty() || files.size() != names.size() ) {
+			throw new IllegalArgumentException("a name for each file, and at least one");
+		}
+		argNames = new ArrayList<>(names);
+		argFiles = new ArrayList<>(files);
+		argIndex = 0;
+		sawLast = files.size() == 1;
+	}
+
+	/** how :n gets the files for the names it is given; without it, :n can only go through the list vi started with */
+	public void setResolver(Resolver resolver) {
+		this.resolver = resolver;
+	}
+
+	/** the files that were not edited yet, when the last one was not reached: what :q warns of */
+	int moreFiles() {
+		return sawLast ? 0 : argFiles.size()-1-argIndex;
+	}
+
+	/** where the file being edited is in the argument list, and how long the list is */
+	int argIndex() {
+		return argIndex;
+	}
+
+	int argCount() {
+		return argFiles.size();
+	}
+
+	/** :args, as vi shows it: the one being edited in brackets */
+	String argsLine() {
+		StringBuilder b = new StringBuilder();
+		for(int i = 0; i < argNames.size(); i++) {
+			if( i > 0 ) {
+				b.append(' ');
+			}
+			b.append(i == argIndex ? "["+argNames.get(i)+"]" : argNames.get(i));
+		}
+		return b.toString();
+	}
+
+	/**
+	 * :n :N :rew :last: edit file number idx of the argument list.
+	 * @param force drop what was changed in this one
+	 * @return true if it is the one being edited now
+	 */
+	boolean gotoArg(int idx, boolean force) {
+		if( idx >= argFiles.size() ) {
+			error("E165: Cannot go beyond last file");
+			return false;
+		}
+		if( idx < 0 ) {
+			error("E164: Cannot go before first file");
+			return false;
+		}
+		if( !force && !doc.isClean() ) {
+			error("E37: No write since last change (add ! to override)");
+			return false;
+		}
+		if( !open(argFiles.get(idx)) ) {
+			return false;
+		}
+		argIndex = idx;
+		if( idx == argFiles.size()-1 ) {
+			sawLast = true;
+		}
+		msg = "\""+stored.file().getName()+"\" "+lines()+(lines() == 1 ? " line" : " lines");
+		return true;
+	}
+
+	/** :n names: a new argument list, and the first of it to edit */
+	boolean newArgs(String names, boolean force) {
+		if( resolver == null ) {
+			error("E471: Files can't be named here");
+			return false;
+		}
+		if( !force && !doc.isClean() ) {
+			error("E37: No write since last change (add ! to override)");
+			return false;
+		}
+		List<String> n = new ArrayList<>();
+		List<FileSource> f = new ArrayList<>();
+		try {
+			for(String name : names.trim().split("\\s+")) {
+				List<FileSource> found = resolver.resolve(name);
+				for(FileSource one : found) {
+					n.add(found.size() == 1 ? name : one.getName());
+					f.add(one);
+				}
+			}
+		} catch( IOException e ) {
+			error("E480: "+e.getMessage());
+			return false;
+		}
+		if( f.isEmpty() ) {
+			error("E480: No match: "+names.trim());
+			return false;
+		}
+		List<String> oldNames = argNames;
+		List<FileSource> oldFiles = argFiles;
+		int oldIndex = argIndex;
+		boolean oldSaw = sawLast;
+		argNames = n;
+		argFiles = f;
+		argIndex = 0;
+		sawLast = f.size() == 1;
+		if( !gotoArg(0, true) ) {
+			argNames = oldNames;
+			argFiles = oldFiles;
+			argIndex = oldIndex;
+			sawLast = oldSaw;
+			return false;
+		}
+		return true;
 	}
 
 	/** Do the lines of a script file as ex commands (a startup file); the first error, with its line, is left as the message. */
@@ -3742,15 +3881,25 @@ public class Vi {
 
 	/** Read the file again and drop what was changed. */
 	boolean reload() {
+		return open(stored.file());
+	}
+
+	/** Edit this file, in place of the one that is being edited: its text, with nothing of the other's marks or places. */
+	private boolean open(FileSource file) {
 		try {
-			stored = Stored.read(stored.file());
+			stored = Stored.read(file);
 			doc = new Document(stored.text());
 			marks.clear();
 			named.clear();
+			jumps.clear();
+			jumpIdx = 0;
+			changes.clear();
+			changeIdx = 0;
 			previous = new Mark(0, 0);
 			row = 0;
 			col = 0;
 			want = 0;
+			top = 0;
 			return true;
 		} catch( IOException e ) {
 			error("E484: Can't read the file: "+e.getMessage());

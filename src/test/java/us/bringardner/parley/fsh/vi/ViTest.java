@@ -902,4 +902,103 @@ public class ViTest {
 		vi.feed(":source loop.vi<CR>");
 		assertTrue(vi.message().contains("E169"), vi.message());
 	}
+
+	private Vi openAll(String... names) throws IOException {
+		java.util.List<String> list = new java.util.ArrayList<>();
+		java.util.List<FileSource> files = new java.util.ArrayList<>();
+		for(String n : names) {
+			File f = new File(dir, n);
+			if( !f.exists() ) {
+				Files.write(f.toPath(), (n.substring(0, 1)+"\n").getBytes(StandardCharsets.UTF_8));
+			}
+			list.add(n);
+			files.add(FileSource.of(f));
+		}
+		Vi vi = new Vi(Stored.read(files.get(0)));
+		vi.setArgs(list, files);
+		vi.setResolver(name->java.util.List.of(FileSource.of(new File(dir, name))));
+		return vi;
+	}
+
+	@Test
+	public void theArgumentListGoesThroughTheFiles() throws IOException {
+		Vi vi = openAll("a.txt", "b.txt", "c.txt");
+		vi.feed(":args<CR>");
+		assertEquals("[a.txt] b.txt c.txt", vi.message());
+		vi.feed(":n<CR>");
+		assertEquals("b", vi.text().trim());
+		vi.feed(":f<CR>");
+		assertTrue(vi.message().endsWith("(file 2 of 3)"), vi.message());
+		vi.feed(":last<CR>");
+		assertEquals("c", vi.text().trim());
+		vi.feed(":n<CR>");
+		assertTrue(vi.message().startsWith("E165"), vi.message());
+		vi.feed(":N<CR>");
+		assertEquals("b", vi.text().trim());
+		vi.feed(":rew<CR>");
+		assertEquals("a", vi.text().trim());
+		vi.feed(":prev<CR>");
+		assertTrue(vi.message().startsWith("E164"), vi.message());
+		assertFalse(vi.isDone());
+	}
+
+	@Test
+	public void goingToAnotherFileNeedsTheChangesSavedOrDropped() throws IOException {
+		Vi vi = openAll("a.txt", "b.txt");
+		vi.feed("xx:n<CR>");
+		assertTrue(vi.message().startsWith("E37"), vi.message());
+		assertEquals("", vi.text().trim());
+		vi.feed(":wn<CR>");
+		assertEquals("b", vi.text().trim());
+		assertEquals("", read("a.txt").trim());
+		vi.feed("x:N<CR>");
+		assertTrue(vi.message().startsWith("E37"), vi.message());
+		vi.feed(":N!<CR>");
+		assertEquals("", read("a.txt").trim());
+		assertEquals("", vi.text().trim());
+		// (what was dropped in b was not written)
+		assertEquals("b", read("b.txt").trim());
+	}
+
+	@Test
+	public void quitSaysWhenMoreFilesAreToBeEditedAndLeavesTheSecondTime() throws IOException {
+		Vi vi = openAll("a.txt", "b.txt", "c.txt");
+		vi.feed(":q<CR>");
+		assertFalse(vi.isDone());
+		assertEquals("E173: 2 more files to edit", vi.message());
+		vi.feed(":n<CR>:q<CR>");
+		assertFalse(vi.isDone());
+		assertEquals("E173: 1 more file to edit", vi.message());
+		vi.feed(":q<CR>");
+		assertTrue(vi.isDone());
+		// (:q! leaves at once, and so does :q once the last file has been edited)
+		vi = openAll("a.txt", "b.txt");
+		vi.feed(":q!<CR>");
+		assertTrue(vi.isDone());
+		vi = openAll("a.txt", "b.txt");
+		vi.feed(":n<CR>:q<CR>");
+		assertTrue(vi.isDone());
+		vi = openAll("a.txt", "b.txt");
+		vi.feed(":n<CR>:N<CR>:q<CR>");
+		assertTrue(vi.isDone());
+	}
+
+	@Test
+	public void nWithNamesMakesANewArgumentList() throws IOException {
+		openAll("b.txt", "c.txt");
+		Vi vi = openAll("a.txt");
+		vi.feed(":n b.txt c.txt<CR>");
+		assertEquals("b", vi.text().trim());
+		vi.feed(":args<CR>");
+		assertEquals("[b.txt] c.txt", vi.message());
+		vi.feed(":n<CR>");
+		assertEquals("c", vi.text().trim());
+		// (a file that can't be read leaves the list as it was)
+		vi = openAll("a.txt");
+		vi.setResolver(name->{ throw new IOException("no way"); });
+		vi.feed(":n x y<CR>");
+		assertTrue(vi.message().startsWith("E480"), vi.message());
+		vi.feed(":args<CR>");
+		assertEquals("[a.txt]", vi.message());
+	}
 }

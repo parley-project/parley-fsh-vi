@@ -34,11 +34,12 @@ Install `parley-fsh-scribe` first (`mvn install` there), then `mvn package` here
 12. Mappings: `:map :nmap :vmap :imap` and the `noremap` forms, `:unmap`, `:mapclear` (`<Esc> <CR> <C-x> <Space> <lt>` are written as in `:normal`). A key that starts a longer mapping waits for the next key; there is no timeout. Abbreviations in insert mode: `:ab lhs rhs`, `:unab`, `:abclear` (the word before the cursor is replaced when you type a non-word character, `<CR>`, `<Tab>` or `<Esc>`).
 13. More ex: `:@x` (run a register as ex commands), `:@:`, `:retab[!] [N]`, `:center :left :right`, `|` between commands, `:s` with `~` (the last replacement) and `\=expr` (numbers, strings, `. + - * / %`, comparisons, `?:`, `submatch() line() toupper() tolower() len() strpart() repeat() trim() str2nr() abs()`).
 14. Startup file: when vi starts it does the lines of the file named by the environment variable `VIRC`, or else `~/.virc`, as ex commands (`set`, `map`, `ab` ...; a blank line or a line starting with `"` does nothing). A bad line is shown as `line N: message` and the rest still run. `:source file` does the same for any file (relative to the edited file's folder, or `~/`).
-15. `ZZ` and `ZQ`. A failed save keeps a copy of the text, and says where.
+15. More than one file, as in `vi a b` (`edit --with vi a b`, a pattern such as `*.xml` names every match): one session with an argument list. `:n[!] [files]` (with names, a new list), `:N`, `:prev`, `:rew`, `:fir`, `:la`, `:args` (the one being edited in brackets), `:wn`, `:wN`; `:q` says "E173: N more files to edit" once and the next one leaves, `:q!` leaves at once; going on with changes unsaved is E37 unless `!`; `:f` adds "(file 2 of 3)". Registers and the search are kept from one file to the next, undo and marks are not.
+16. `ZZ` and `ZQ`. A failed save keeps a copy of the text, and says where.
 
 ## Not yet
 
-1. Folds (`zf zo zc ...`), more than one file or window (`:split`, `:next`, `:wn`, buffers).
+1. Folds (`zf zo zc ...`), more than one window (`:split`, buffers, `:e other`).
 2. `Ctrl-E` and `Ctrl-Y` only scroll the view; searches and patterns work on one line.
 
 ## Building
