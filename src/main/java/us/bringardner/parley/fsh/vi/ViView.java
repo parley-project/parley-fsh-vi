@@ -24,25 +24,32 @@ import java.io.IOException;
 import java.util.HashMap;
 import java.util.Map;
 
-import com.googlecode.lanterna.SGR;
-import com.googlecode.lanterna.TerminalPosition;
-import com.googlecode.lanterna.TerminalSize;
-import com.googlecode.lanterna.TextCharacter;
-import com.googlecode.lanterna.graphics.TextGraphics;
-import com.googlecode.lanterna.input.KeyStroke;
-import com.googlecode.lanterna.input.KeyType;
-import com.googlecode.lanterna.screen.Screen;
+import us.bringardner.fsh.spi.FullScreen;
+import us.bringardner.parley.term.screen.Screen;
+import us.bringardner.parley.term.screen.Style;
+import us.bringardner.parley.term.tty.Key;
 
-/** Draws a {@link Vi} on a Lanterna screen and is where its keys come from. */
+/** Draws a {@link Vi} on parley-term's screen (through {@link FullScreen}) and is where its keys come from. */
 public class ViView implements Vi.Source {
 
-	private final Screen screen;
+	private final FullScreen terminal;
 	private final Vi vi;
 	private int left;
+	/** where the cursor was put by the last draw (x, y) */
+	int[] cursor = {0, 0};
+	private boolean sized;
 
-	public ViView(Screen screen, Vi vi) {
-		this.screen = screen;
+	public ViView(FullScreen terminal, Vi vi) {
+		this.terminal = terminal;
 		this.vi = vi;
+		if( terminal != null ) {
+			terminal.setRenderer(this::draw);
+		}
+	}
+
+	/** a view with no terminal behind it: it can draw on a screen it is given, and has no keys */
+	ViView(Vi vi) {
+		this(null, vi);
 	}
 
 	/** Run the editor on this screen until it ends. */
@@ -50,43 +57,41 @@ public class ViView implements Vi.Source {
 		vi.run(this);
 	}
 
-	/** the key a Lanterna key is, or 0 for one vi has no use for */
-	static int key(KeyStroke k) {
-		switch( k.getKeyType() ) {
-		case EOF:
-			return -1;
-		case Character: {
-			char c = k.getCharacter();
-			if( k.isCtrlDown() ) {
+	/** the key a terminal key is, or 0 for one vi has no use for */
+	static int key(Key k) {
+		switch( k.code ) {
+		case CHAR: {
+			int c = k.ch;
+			if( k.ctrl ) {
 				return c == ' ' || c == '@' ? Keys.NUL : Character.toUpperCase(c) & 0x1f;
 			}
-			return k.isAltDown() ? 0 : c;
+			return k.alt ? 0 : c;
 		}
-		case Enter:
+		case ENTER:
 			return Keys.CR;
-		case Backspace:
+		case BACKSPACE:
 			return Keys.BS;
-		case Tab:
+		case TAB:
 			return Keys.TAB;
-		case Escape:
+		case ESC:
 			return Keys.ESC;
-		case ArrowUp:
+		case UP:
 			return Keys.UP;
-		case ArrowDown:
+		case DOWN:
 			return Keys.DOWN;
-		case ArrowLeft:
+		case LEFT:
 			return Keys.LEFT;
-		case ArrowRight:
+		case RIGHT:
 			return Keys.RIGHT;
-		case Home:
+		case HOME:
 			return Keys.HOME;
-		case End:
+		case END:
 			return Keys.END;
-		case PageUp:
+		case PAGE_UP:
 			return Keys.PAGE_UP;
-		case PageDown:
+		case PAGE_DOWN:
 			return Keys.PAGE_DOWN;
-		case Delete:
+		case DELETE:
 			return Keys.DELETE;
 		default:
 			return 0;
@@ -95,9 +100,13 @@ public class ViView implements Vi.Source {
 
 	@Override
 	public int next() throws IOException {
+		if( !sized ) {
+			// the height is known before the first key, not only after the first draw
+			vi.height = Math.max(1, terminal.size()[1]-1);
+			sized = true;
+		}
 		for(;;) {
-			draw();
-			KeyStroke ks = screen.readInput();
+			Key ks = terminal.nextKey();
 			if( ks == null ) {
 				return -1;
 			}
@@ -172,11 +181,9 @@ public class ViView implements Vi.Source {
 		return Math.max(1, (w+textWidth-1)/textWidth);
 	}
 
-	void draw() throws IOException {
-		screen.doResizeIfNecessary();
-		TerminalSize size = screen.getTerminalSize();
-		int cols = size.getColumns();
-		int rows = size.getRows();
+	void draw(Screen screen) {
+		int cols = screen.width();
+		int rows = screen.height();
 		int height = Math.max(1, rows-1);
 		vi.height = height;
 		int lines = vi.lines();
@@ -214,7 +221,6 @@ public class ViView implements Vi.Source {
 		}
 		screen.clear();
 		rowY.clear();
-		TextGraphics g = screen.newTextGraphics();
 		int y = 0;
 		int r = vi.top;
 		for(; y < height && r < lines; r++) {
@@ -227,7 +233,7 @@ public class ViView implements Vi.Source {
 				} else {
 					n = String.valueOf(r+1);
 				}
-				g.putString(vi.opt.relativeNumber && vi.opt.number && cur ? 0 : Math.max(0, gutter-1-n.length()), y, n);
+				put(screen, vi.opt.relativeNumber && vi.opt.number && cur ? 0 : Math.max(0, gutter-1-n.length()), y, n);
 			}
 			String s = expand(vi.line(r), vi.opt.tabStop, vi.opt.list);
 			if( vi.opt.wrap ) {
@@ -235,21 +241,21 @@ public class ViView implements Vi.Source {
 				for(int i = 0; i < n && y+i < height; i++) {
 					int from = i*text;
 					if( from < s.length() ) {
-						g.putString(gutter, y+i, s.substring(from, Math.min(s.length(), from+text)));
+						put(screen, gutter, y+i, s.substring(from, Math.min(s.length(), from+text)));
 					}
 				}
 				y += n;
 			} else {
 				if( s.length() > left ) {
-					g.putString(gutter, y, s.substring(left, Math.min(s.length(), left+text)));
+					put(screen, gutter, y, s.substring(left, Math.min(s.length(), left+text)));
 				}
 				y++;
 			}
 		}
 		for(; y < height; y++) {
-			g.putString(0, y, "~");
+			put(screen, 0, y, "~");
 		}
-		highlight(height);
+		highlight(screen, height);
 		String bottom;
 		int cursorX;
 		int cursorY;
@@ -275,23 +281,27 @@ public class ViView implements Vi.Source {
 			cursorX = at == null ? 0 : at[0];
 			cursorY = at == null ? 0 : at[1];
 		}
-		g.putString(0, rows-1, bottom.length() > cols ? bottom.substring(0, cols) : bottom);
-		screen.setCursorPosition(new TerminalPosition(Math.max(0, Math.min(cols-1, cursorX)), Math.max(0, cursorY)));
-		screen.refresh();
+		put(screen, 0, rows-1, bottom.length() > cols ? bottom.substring(0, cols) : bottom);
+		cursor = new int[] {Math.max(0, Math.min(cols-1, cursorX)), Math.max(0, cursorY)};
+		screen.cursor(cursor[0], cursor[1]);
 	}
 
-	private void reverse(int r, int from, int to, int height, SGR sgr) {
+	private static void put(Screen screen, int x, int y, String text) {
+		screen.text(x, y, text, Style.NORMAL, screen.width());
+	}
+
+	private void reverse(Screen screen, int r, int from, int to, int height, boolean underline) {
 		for(int v = from; v < to; v++) {
 			int[] p = cell(r, v, height);
 			if( p != null ) {
-				TextCharacter c = screen.getBackCharacter(p[0], p[1]);
-				screen.setCharacter(p[0], p[1], c.withModifier(sgr));
+				Style st = screen.styleAt(p[0], p[1]);
+				screen.set(p[0], p[1], screen.charAt(p[0], p[1]), underline ? st.underline() : st.reverse());
 			}
 		}
 	}
 
 	/** the selected text is drawn in reverse, the matches of a search underlined, and a search being typed in reverse */
-	private void highlight(int height) {
+	private void highlight(Screen screen, int height) {
 		int first = vi.top;
 		int lastShown = vi.top;
 		for(Integer r : rowY.keySet()) {
@@ -300,20 +310,20 @@ public class ViView implements Vi.Source {
 		for(int r = first; r <= lastShown; r++) {
 			String line = vi.line(r);
 			for(int[] m : vi.hlMatches(r)) {
-				reverse(r, dcol(line, m[0]), dcol(line, m[1]), height, SGR.UNDERLINE);
+				reverse(screen, r, dcol(line, m[0]), dcol(line, m[1]), height, true);
 			}
 		}
 		int[] pv = vi.preview();
 		if( pv != null && rowY.containsKey(pv[0]) ) {
 			String line = vi.line(pv[0]);
-			reverse(pv[0], dcol(line, pv[1]), dcol(line, pv[1]+pv[2]), height, SGR.REVERSE);
+			reverse(screen, pv[0], dcol(line, pv[1]), dcol(line, pv[1]+pv[2]), height, false);
 		}
 		int[] rect = vi.blockRect();
 		if( rect != null ) {
 			for(int r = Math.max(rect[0], first); r <= Math.min(rect[1], lastShown); r++) {
 				String line = vi.line(r);
 				int to = rect[3] == Integer.MAX_VALUE ? dcol(line, line.length())+1 : rect[3]+1;
-				reverse(r, rect[2], to, height, SGR.REVERSE);
+				reverse(screen, r, rect[2], to, height, false);
 			}
 			return;
 		}
@@ -328,7 +338,7 @@ public class ViView implements Vi.Source {
 			if( to <= from ) {
 				to = from+1;
 			}
-			reverse(r, from, to, height, SGR.REVERSE);
+			reverse(screen, r, from, to, height, false);
 		}
 	}
 }

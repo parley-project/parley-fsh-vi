@@ -21,27 +21,29 @@
 package us.bringardner.parley.fsh.vi;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
 import java.nio.file.Files;
+import java.time.Duration;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-import com.googlecode.lanterna.SGR;
-import com.googlecode.lanterna.TerminalSize;
-import com.googlecode.lanterna.screen.Screen;
-import com.googlecode.lanterna.screen.TerminalScreen;
-import com.googlecode.lanterna.terminal.virtual.DefaultVirtualTerminal;
-
+import us.bringardner.fsh.spi.FullScreen;
+import us.bringardner.fsh.ssh.SessionTerminal;
 import us.bringardner.parley.files.FileSource;
+import us.bringardner.parley.term.screen.Screen;
+import us.bringardner.parley.term.screen.Style;
 import us.bringardner.parley.fsh.scribe.Stored;
 
 /**
- * What {@link ViView} draws, on a terminal that is only in memory.
+ * What {@link ViView} draws, on a screen that is only in memory.
  * 
  * @author Tony Bringardner
  */
@@ -51,7 +53,7 @@ public class ViViewTest {
 	File dir;
 
 	private interface Check {
-		void run(DefaultVirtualTerminal term, ViView view, Vi vi) throws IOException;
+		void run(Screen term, ViView view, Vi vi) throws IOException;
 	}
 
 	private void draw(String text, int cols, int rows, String keys, Check check) throws IOException {
@@ -59,24 +61,22 @@ public class ViViewTest {
 		Files.write(f.toPath(), text.getBytes(StandardCharsets.UTF_8));
 		Vi vi = new Vi(Stored.read(FileSource.of(f)));
 		vi.feed(keys);
-		DefaultVirtualTerminal term = new DefaultVirtualTerminal(new TerminalSize(cols, rows));
-		Screen screen = new TerminalScreen(term);
-		try {
-			screen.startScreen();
-			ViView view = new ViView(screen, vi);
-			view.draw();
-			check.run(term, view, vi);
-		} finally {
-			screen.stopScreen();
-		}
+		Screen screen = new Screen(cols, rows);
+		ViView view = new ViView(vi);
+		view.draw(screen);
+		check.run(screen, view, vi);
 	}
 
-	private static String row(DefaultVirtualTerminal term, int y, int cols) {
-		StringBuilder sb = new StringBuilder();
-		for(int x = 0; x < cols; x++) {
-			sb.append(term.getCharacter(x, y).getCharacterString());
-		}
-		return sb.toString().replaceAll("\\s+$", "");
+	private static String row(Screen screen, int y, int cols) {
+		return screen.line(y).stripTrailing();
+	}
+
+	private static boolean underlined(Screen screen, int x, int y) {
+		return screen.styleAt(x, y).equals(Style.NORMAL.underline());
+	}
+
+	private static boolean reversed(Screen screen, int x, int y) {
+		return screen.styleAt(x, y).equals(Style.NORMAL.reverse());
 	}
 
 	@Test
@@ -87,8 +87,8 @@ public class ViViewTest {
 			assertEquals("kl", row(t, 2, 5));
 			assertEquals("xy", row(t, 3, 5));
 			assertEquals("~", row(t, 4, 5));
-			assertEquals(1, t.getCursorPosition().getColumn());
-			assertEquals(2, t.getCursorPosition().getRow());
+			assertEquals(1, v.cursor[0]);
+			assertEquals(2, v.cursor[1]);
 		});
 	}
 
@@ -96,7 +96,7 @@ public class ViViewTest {
 	public void noWrapScrollsSideways() throws IOException {
 		draw("abcdefghijkl\n", 5, 3, ":set nowrap<CR>$", (t, v, vi) -> {
 			assertEquals("hijkl", row(t, 0, 5));
-			assertEquals(4, t.getCursorPosition().getColumn());
+			assertEquals(4, v.cursor[0]);
 		});
 	}
 
@@ -141,19 +141,34 @@ public class ViViewTest {
 	@Test
 	public void searchMatchesAreUnderlined() throws IOException {
 		draw("foo\n", 10, 3, ":set hls<CR>/o<CR>", (t, v, vi) -> {
-			assertTrue(t.getCharacter(1, 0).getModifiers().contains(SGR.UNDERLINE));
-			assertTrue(t.getCharacter(2, 0).getModifiers().contains(SGR.UNDERLINE));
-			assertTrue(!t.getCharacter(0, 0).getModifiers().contains(SGR.UNDERLINE));
+			assertTrue(underlined(t, 1, 0));
+			assertTrue(underlined(t, 2, 0));
+			assertTrue(!underlined(t, 0, 0));
 		});
 	}
 
 	@Test
 	public void aBlockIsHighlighted() throws IOException {
 		draw("abcd\nefgh\n", 10, 4, "l<C-v>jl", (t, v, vi) -> {
-			assertTrue(t.getCharacter(1, 1).getModifiers().contains(SGR.REVERSE));
-			assertTrue(t.getCharacter(2, 0).getModifiers().contains(SGR.REVERSE));
-			assertTrue(!t.getCharacter(0, 0).getModifiers().contains(SGR.REVERSE));
-			assertTrue(!t.getCharacter(3, 0).getModifiers().contains(SGR.REVERSE));
+			assertTrue(reversed(t, 1, 1));
+			assertTrue(reversed(t, 2, 0));
+			assertTrue(!reversed(t, 0, 0));
+			assertTrue(!reversed(t, 3, 0));
 		});
+	}
+
+	@Test
+	public void keysComeFromTheSessionsTerminalAndTheFileIsSaved() throws Exception {
+		File f = new File(dir, "k.txt");
+		Files.write(f.toPath(), "abc\n".getBytes(StandardCharsets.UTF_8));
+		Vi vi = new Vi(Stored.read(FileSource.of(f)));
+		// x deletes a character; the arrow key is an escape sequence; then :wq and Enter
+		byte[] keys = "x\u001b[C:wq\r".getBytes(StandardCharsets.UTF_8);
+		InputStream in = new java.io.ByteArrayInputStream(keys);
+		SessionTerminal terminal = new SessionTerminal(in, new ByteArrayOutputStream());
+		terminal.setSize(40, 6);
+		assertTimeoutPreemptively(Duration.ofSeconds(20), ()->
+			FullScreen.run(terminal, screen->new ViView(screen, vi).run()));
+		assertEquals("bc\n", new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8));
 	}
 }

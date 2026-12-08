@@ -4,7 +4,7 @@ A vi for [fsh](../parley-fsh)'s `edit` command: an fsh plugin (one jar in a plug
 implements `EditorProvider`. Like [Scribe](../parley-fsh-scribe) it edits a file **where it is**, on
 any file system fsh is connected to, and saves it with Scribe's safe save (a check that the file
 has not changed, the lock, line endings and final newline kept). It shares Scribe's `Stored`,
-`Document` (undo) and `SuspendGuard`.
+`Document` (undo).
 
 ```
 parley:mx1> edit --list
@@ -44,4 +44,4 @@ jar to `~/.parley/fsh/plugins` as `parley-fsh-vi.jar`. (`-Dparley.fsh.plugins.sk
 
 ## Building
 
-`mvn package` (Java 11). The plugin jar includes Lanterna, the Lanterna `Tui`, and the Scribe classes it uses.
+`mvn package` (Java 11). The plugin jar includes the Scribe classes it uses (`Stored`, `Document`); it draws with parley-term, which fsh runs on, so there is no Lanterna. It runs on the session's own terminal, so `edit --with vi` works on a console, over ssh and in a browser terminal.

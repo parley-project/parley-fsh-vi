@@ -24,20 +24,18 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 
-import us.bringardner.fsh.NativeKeyboard;
 import us.bringardner.fsh.ShellCommand;
 import us.bringardner.fsh.ShellContext;
 import us.bringardner.fsh.spi.BrowserProvider;
 import us.bringardner.fsh.spi.EditRequest;
 import us.bringardner.fsh.spi.EditorProvider;
+import us.bringardner.fsh.spi.FullScreen;
 import us.bringardner.parley.files.FileSource;
-import us.bringardner.parley.files.viewer.tui.lanterna.Tui;
 import us.bringardner.parley.fsh.scribe.Stored;
-import us.bringardner.parley.fsh.scribe.SuspendGuard;
 
 /**
  * vi, for fsh's edit (edit --with vi). It edits the file where it is, on whatever file system it is, and
- * saves it through Scribe's {@link Stored}. fsh lends it the terminal while it runs.
+ * saves it through Scribe's {@link Stored}. it runs on the session's own terminal, so it works on a console, over ssh and in a browser.
  */
 public class ViProvider implements EditorProvider {
 
@@ -84,15 +82,7 @@ public class ViProvider implements EditorProvider {
 		} catch( IOException | RuntimeException e ) {
 			vi.msg = "startup file: "+e.getMessage();
 		}
-		Object user = new Object();
-		NativeKeyboard.lendTerminal(user);
-		Runnable restoreSignals = SuspendGuard.install(()->{});
-		try {
-			Tui.run(screen->new ViView(screen, vi).run());
-		} finally {
-			restoreSignals.run();
-			NativeKeyboard.reclaimTerminal(user);
-		}
+		FullScreen.run(FullScreen.terminalFor(ctx, requests.get(0).terminal), screen->new ViView(screen, vi).run());
 		if( vi.ended() && !vi.isClean() && vi.recovery() == null ) {
 			// the terminal went away with changes in the text
 			vi.keepCopy();
