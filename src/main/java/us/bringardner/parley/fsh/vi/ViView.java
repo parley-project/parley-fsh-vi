@@ -38,6 +38,8 @@ public class ViView implements Vi.Source {
 	/** where the cursor was put by the last draw (x, y) */
 	int[] cursor = {0, 0};
 	private boolean sized;
+	/** the key that came with an Esc, to be returned next (0: none) */
+	private int pending;
 
 	public ViView(FullScreen terminal, Vi vi) {
 		this.terminal = terminal;
@@ -105,10 +107,21 @@ public class ViView implements Vi.Source {
 			vi.height = Math.max(1, terminal.size()[1]-1);
 			sized = true;
 		}
+		if( pending != 0 ) {
+			int k = pending;
+			pending = 0;
+			return k;
+		}
 		for(;;) {
 			Key ks = terminal.nextKey();
 			if( ks == null ) {
 				return -1;
+			}
+			if( ks.code == Key.Code.CHAR && ks.alt && !ks.ctrl && ks.ch != 0 ) {
+				// Esc and a key that came together (typed fast, or pasted) look like Alt and the key, which vi
+				// has no use for: they are what they were typed as, Esc and then the key
+				pending = ks.ch;
+				return Keys.ESC;
 			}
 			int k = key(ks);
 			if( k != 0 ) {

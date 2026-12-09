@@ -3,6 +3,7 @@
 ## 2026-12-08: on parley-term, no Lanterna
 
 - vi draws on parley-term's `Screen` through fsh's `FullScreen` and takes its keys from the session's terminal (`ViView(FullScreen, Vi)`), so `edit --with vi` works on a browser terminal (parley-fsh-web) as well as on a console or an ssh session. `ViView.key` maps a parley-term `Key`.
+- An Esc that comes together with the next key (typed fast, or pasted) is an Esc and then the key, not Alt and the key, which vi has no use for.
 - Removed: Lanterna, the Lanterna `Tui` and Scribe's `SuspendGuard` from the plugin jar. The terminal is in raw mode while vi runs, so the Ctrl keys arrive as keys.
 
 ## 2026-11-28: the build installs the plugin

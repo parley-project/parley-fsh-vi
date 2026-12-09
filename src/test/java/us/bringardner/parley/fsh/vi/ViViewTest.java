@@ -171,4 +171,18 @@ public class ViViewTest {
 			FullScreen.run(terminal, screen->new ViView(screen, vi).run()));
 		assertEquals("bc\n", new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8));
 	}
+
+	@Test
+	public void anEscThatComesWithTheNextKeyIsStillAnEsc() throws Exception {
+		File f = new File(dir, "e.txt");
+		Files.write(f.toPath(), "abc\n".getBytes(StandardCharsets.UTF_8));
+		Vi vi = new Vi(Stored.read(FileSource.of(f)));
+		// ihi, Esc and :wq in one piece, as a fast typist or a paste sends them: the terminal says Alt-:
+		byte[] keys = "ihi\u001b:wq\r".getBytes(StandardCharsets.UTF_8);
+		SessionTerminal terminal = new SessionTerminal(new java.io.ByteArrayInputStream(keys), new ByteArrayOutputStream());
+		terminal.setSize(40, 6);
+		assertTimeoutPreemptively(Duration.ofSeconds(20), ()->
+			FullScreen.run(terminal, screen->new ViView(screen, vi).run()));
+		assertEquals("hiabc\n", new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8));
+	}
 }
